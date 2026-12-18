@@ -55,3 +55,27 @@ jobs:
         run: npm run typecheck
       - name: Production build
         run: npm run build
+
+  docker-smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build single-container Render image
+        run: docker build -f infra/Dockerfile.render -t datadoctor:smoke .
+      - name: Run container and verify /healthz
+        run: |
+          docker run -d --name dd -p 10000:10000 -e PORT=10000 -e SESSION_SECRET=ci-test-secret-0123456789abcdef datadoctor:smoke
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:10000/healthz; then
+              echo ""
+              echo "HEALTHZ OK"
+              curl -fsS -o /dev/null -w "HOME=%{http_code}\n" http://127.0.0.1:10000/
+              curl -fsS -o /dev/null -w "RUNS=%{http_code}\n" http://127.0.0.1:10000/runs
+              docker logs dd
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "HEALTHZ FAILED"
+          docker logs dd
+          exit 1
