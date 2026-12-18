@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "columns": ["order_id", "ordered_on", "amount", "status"],
+  "required": ["order_id", "ordered_on", "amount", "status"],
+  "key": ["order_id"],
+  "rules": [
+    {"field": "ordered_on", "kind": "iso_date"},
+    {"field": "amount", "kind": "nonnegative_money"},
+    {"field": "status", "kind": "one_of", "values": ["paid", "pending", "refunded"]}
+  ]
+}

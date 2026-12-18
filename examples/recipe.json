@@ -1,0 +1,9 @@
+{
+  "schema_version": 1,
+  "policy_version": 1,
+  "steps": [
+    {"id": "s1", "op": "trim", "column": "status"},
+    {"id": "s2", "op": "map_exact", "column": "status", "mapping": {"pendng": "pending"}},
+    {"id": "s3", "op": "dedupe_exact", "keep": "first"}
+  ]
+}
