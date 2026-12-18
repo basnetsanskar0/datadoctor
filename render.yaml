@@ -1,0 +1,30 @@
+services:
+  - type: web
+    name: datadoctor-demo
+    runtime: docker
+    dockerfilePath: ./infra/Dockerfile.demo
+    dockerContext: .
+    plan: free
+    autoDeploy: true
+    healthCheckPath: /healthz
+    envVars:
+      - key: APP_MODE
+        value: demo
+      - key: SESSION_SECRET
+        generateValue: true
+      - key: STORAGE_BACKEND
+        value: local
+      - key: DATA_ROOT
+        value: /data
+      - key: DATABASE_URL
+        value: sqlite:////data/demo.db
+      - key: EXAMPLES_DIR
+        value: /app/examples
+      - key: DEMO_WORKSPACE_TTL_SECONDS
+        value: "86400"
+      - key: PREVIEW_TTL_SECONDS
+        value: "3600"
+      - key: EXPORT_TTL_SECONDS
+        value: "3600"
+      - key: POLARS_MAX_THREADS
+        value: "1"
