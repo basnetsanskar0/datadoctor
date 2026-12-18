@@ -5,8 +5,9 @@
 __pycache__/
 node_modules/
 .next/
-data/
-runs/
+/data/
+/backend/data/
+/runs/
 coverage/
 .pytest_cache/
 dist/
