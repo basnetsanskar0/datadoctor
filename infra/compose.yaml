@@ -1,0 +1,101 @@
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-datadoctor}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: ${POSTGRES_DB:-datadoctor}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-datadoctor} -d ${POSTGRES_DB:-datadoctor}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks:
+      - internal
+
+  api:
+    build:
+      context: ..
+      dockerfile: backend/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      APP_MODE: ${APP_MODE:-local}
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-datadoctor}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-datadoctor}
+      STORAGE_BACKEND: ${STORAGE_BACKEND:-local}
+      DATA_ROOT: /data
+      EXAMPLES_DIR: /app/examples
+      MAX_UPLOAD_BYTES: ${MAX_UPLOAD_BYTES:-10485760}
+      MAX_ROWS: ${MAX_ROWS:-100000}
+      MAX_COLUMNS: ${MAX_COLUMNS:-100}
+      PREVIEW_TTL_SECONDS: ${PREVIEW_TTL_SECONDS:-3600}
+      EXPORT_TTL_SECONDS: ${EXPORT_TTL_SECONDS:-3600}
+      SESSION_SECRET: ${SESSION_SECRET:-dev-insecure-local-only-secret}
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-http://127.0.0.1:3000,http://localhost:3000}
+    volumes:
+      - artifacts:/data
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health/ready')"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - internal
+
+  worker:
+    build:
+      context: ..
+      dockerfile: backend/Dockerfile
+    restart: unless-stopped
+    command: ["datadoctor-worker"]
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      APP_MODE: ${APP_MODE:-local}
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-datadoctor}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-datadoctor}
+      STORAGE_BACKEND: ${STORAGE_BACKEND:-local}
+      DATA_ROOT: /data
+      EXAMPLES_DIR: /app/examples
+      MAX_UPLOAD_BYTES: ${MAX_UPLOAD_BYTES:-10485760}
+      MAX_ROWS: ${MAX_ROWS:-100000}
+      MAX_COLUMNS: ${MAX_COLUMNS:-100}
+      PREVIEW_TTL_SECONDS: ${PREVIEW_TTL_SECONDS:-3600}
+      EXPORT_TTL_SECONDS: ${EXPORT_TTL_SECONDS:-3600}
+      SESSION_SECRET: ${SESSION_SECRET:-dev-insecure-local-only-secret}
+      WORKER_CONCURRENCY: ${WORKER_CONCURRENCY:-1}
+      JOB_TIMEOUT_SECONDS: ${JOB_TIMEOUT_SECONDS:-300}
+    volumes:
+      - artifacts:/data
+    networks:
+      - internal
+
+  web:
+    build:
+      context: ..
+      dockerfile: apps/web/Dockerfile
+      args:
+        API_INTERNAL_URL: http://api:8000
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_healthy
+    environment:
+      API_INTERNAL_URL: http://api:8000
+    ports:
+      - "127.0.0.1:3000:3000"
+    networks:
+      - internal
+
+volumes:
+  pgdata:
+  artifacts:
+
+networks:
+  internal:
+    driver: bridge

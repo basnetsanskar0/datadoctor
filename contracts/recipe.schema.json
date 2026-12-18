@@ -1,0 +1,141 @@
+{
+  "$defs": {
+    "DedupeExactStep": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "maxLength": 64,
+          "minLength": 1,
+          "title": "Id",
+          "type": "string"
+        },
+        "op": {
+          "const": "dedupe_exact",
+          "title": "Op",
+          "type": "string"
+        },
+        "keep": {
+          "const": "first",
+          "default": "first",
+          "title": "Keep",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "op"
+      ],
+      "title": "DedupeExactStep",
+      "type": "object"
+    },
+    "MapExactStep": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "maxLength": 64,
+          "minLength": 1,
+          "title": "Id",
+          "type": "string"
+        },
+        "op": {
+          "const": "map_exact",
+          "title": "Op",
+          "type": "string"
+        },
+        "column": {
+          "minLength": 1,
+          "title": "Column",
+          "type": "string"
+        },
+        "mapping": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "maxProperties": 500,
+          "minProperties": 1,
+          "title": "Mapping",
+          "type": "object"
+        }
+      },
+      "required": [
+        "id",
+        "op",
+        "column",
+        "mapping"
+      ],
+      "title": "MapExactStep",
+      "type": "object"
+    },
+    "TrimStep": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "maxLength": 64,
+          "minLength": 1,
+          "title": "Id",
+          "type": "string"
+        },
+        "op": {
+          "const": "trim",
+          "title": "Op",
+          "type": "string"
+        },
+        "column": {
+          "minLength": 1,
+          "title": "Column",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "op",
+        "column"
+      ],
+      "title": "TrimStep",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "const": 1,
+      "default": 1,
+      "title": "Schema Version",
+      "type": "integer"
+    },
+    "policy_version": {
+      "default": 1,
+      "minimum": 1,
+      "title": "Policy Version",
+      "type": "integer"
+    },
+    "steps": {
+      "items": {
+        "discriminator": {
+          "mapping": {
+            "dedupe_exact": "#/$defs/DedupeExactStep",
+            "map_exact": "#/$defs/MapExactStep",
+            "trim": "#/$defs/TrimStep"
+          },
+          "propertyName": "op"
+        },
+        "oneOf": [
+          {
+            "$ref": "#/$defs/TrimStep"
+          },
+          {
+            "$ref": "#/$defs/MapExactStep"
+          },
+          {
+            "$ref": "#/$defs/DedupeExactStep"
+          }
+        ]
+      },
+      "maxItems": 50,
+      "title": "Steps",
+      "type": "array"
+    }
+  },
+  "title": "Recipe",
+  "type": "object"
+}

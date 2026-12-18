@@ -1,0 +1,176 @@
+{
+  "$defs": {
+    "IsoDateRule": {
+      "additionalProperties": false,
+      "properties": {
+        "field": {
+          "minLength": 1,
+          "title": "Field",
+          "type": "string"
+        },
+        "kind": {
+          "const": "iso_date",
+          "title": "Kind",
+          "type": "string"
+        },
+        "id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Id"
+        }
+      },
+      "required": [
+        "field",
+        "kind"
+      ],
+      "title": "IsoDateRule",
+      "type": "object"
+    },
+    "NonnegativeMoneyRule": {
+      "additionalProperties": false,
+      "properties": {
+        "field": {
+          "minLength": 1,
+          "title": "Field",
+          "type": "string"
+        },
+        "kind": {
+          "const": "nonnegative_money",
+          "title": "Kind",
+          "type": "string"
+        },
+        "id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Id"
+        }
+      },
+      "required": [
+        "field",
+        "kind"
+      ],
+      "title": "NonnegativeMoneyRule",
+      "type": "object"
+    },
+    "OneOfRule": {
+      "additionalProperties": false,
+      "properties": {
+        "field": {
+          "minLength": 1,
+          "title": "Field",
+          "type": "string"
+        },
+        "kind": {
+          "const": "one_of",
+          "title": "Kind",
+          "type": "string"
+        },
+        "values": {
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 1000,
+          "minItems": 1,
+          "title": "Values",
+          "type": "array"
+        },
+        "id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Id"
+        }
+      },
+      "required": [
+        "field",
+        "kind",
+        "values"
+      ],
+      "title": "OneOfRule",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "Confirmed rule policy for a dataset.",
+  "properties": {
+    "version": {
+      "default": 1,
+      "minimum": 1,
+      "title": "Version",
+      "type": "integer"
+    },
+    "columns": {
+      "items": {
+        "type": "string"
+      },
+      "maxItems": 100,
+      "minItems": 1,
+      "title": "Columns",
+      "type": "array"
+    },
+    "required": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Required",
+      "type": "array"
+    },
+    "key": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Key",
+      "type": "array"
+    },
+    "rules": {
+      "items": {
+        "discriminator": {
+          "mapping": {
+            "iso_date": "#/$defs/IsoDateRule",
+            "nonnegative_money": "#/$defs/NonnegativeMoneyRule",
+            "one_of": "#/$defs/OneOfRule"
+          },
+          "propertyName": "kind"
+        },
+        "oneOf": [
+          {
+            "$ref": "#/$defs/IsoDateRule"
+          },
+          {
+            "$ref": "#/$defs/NonnegativeMoneyRule"
+          },
+          {
+            "$ref": "#/$defs/OneOfRule"
+          }
+        ]
+      },
+      "title": "Rules",
+      "type": "array"
+    }
+  },
+  "required": [
+    "columns"
+  ],
+  "title": "Policy",
+  "type": "object"
+}

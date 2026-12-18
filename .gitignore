@@ -11,3 +11,6 @@ coverage/
 .pytest_cache/
 dist/
 .DS_Store
+*.egg-info/
+*.tsbuildinfo
+next-env.d.ts
