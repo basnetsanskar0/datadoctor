@@ -8,7 +8,7 @@ from typing import Literal
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-AppMode = Literal["local", "demo", "hosted"]
+AppMode = Literal["local", "public", "demo", "hosted"]
 
 
 class Settings(BaseSettings):
@@ -63,10 +63,10 @@ class Settings(BaseSettings):
                 raise RuntimeError(
                     "Refusing to start in hosted mode without a strong SESSION_SECRET (>= 24 chars)."
                 )
-        if self.app_mode == "demo":
+        if self.app_mode in ("demo", "public"):
             if self.session_secret in ("", "dev-insecure-local-only-secret") or len(self.session_secret) < 16:
                 raise RuntimeError(
-                    "Refusing to start in demo mode without a configured SESSION_SECRET (>= 16 chars)."
+                    f"Refusing to start in {self.app_mode} mode without a configured SESSION_SECRET (>= 16 chars)."
                 )
         if self.storage_backend == "s3":
             raise RuntimeError(

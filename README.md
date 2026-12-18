@@ -2,7 +2,7 @@
 
 **Find problems, review the proposed corrections, approve immutable versions, and replay a trusted recipe on the next file.**
 
-**Live demo (free tier, synthetic data only):** https://datadoctor-demo.onrender.com *(first request after 15 min idle takes ~50s to wake up)*
+**Live app:** https://datadoctor-demo.onrender.com *(free tier — first request after 15 min idle takes ~50s to wake up)*
 
 DataDoctor is a full-stack tabular data quality web application with an integrated **DataFlow** visual pipeline editor. One application, one rule engine, and one execution history.
 
@@ -23,11 +23,11 @@ DataDoctor is a full-stack tabular data quality web application with an integrat
 
 ## Quickstart
 
-### 0. One-click free public demo (Render)
+### 0. One-click deploy (Render)
 
 [![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/basnetsanskar0/datadoctor)
 
-Uses [render.yaml](render.yaml) and [infra/Dockerfile.demo](infra/Dockerfile.demo) on Render's free tier (`$0/mo`, HTTPS included, auto-deploys from `main`, spins down after 15 minutes of inactivity). Runs strictly in `APP_MODE=demo` (isolated temporary sample workspaces per visitor, synthetic fixtures only, arbitrary CSV uploads disabled, auto-generated `SESSION_SECRET`).
+Uses [render.yaml](render.yaml) and [infra/Dockerfile.render](infra/Dockerfile.render) on Render's free tier (`$0/mo`, HTTPS included, auto-deploys from `main`, spins down after 15 minutes of inactivity). Runs in `APP_MODE=public` (isolated temporary private workspace per browser session with CSV uploads enabled, 20-dataset workspace quota, 24h expiry, auto-generated `SESSION_SECRET`).
 
 ### 1. Run with Docker Compose (recommended, PostgreSQL 16)
 

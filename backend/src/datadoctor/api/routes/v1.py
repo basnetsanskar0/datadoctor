@@ -382,9 +382,23 @@ def list_datasets(
 def create_dataset(
     body: CreateDatasetRequest,
     session: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
     ctx: AuthContext = Depends(require_auth),
     idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
 ) -> Response:
+    if settings.app_mode in ("public", "demo"):
+        active_count = session.scalar(
+            select(func.count(Dataset.id)).where(
+                Dataset.workspace_id == ctx.workspace_id,
+                Dataset.deletion_state == "active",
+            )
+        )
+        if int(active_count or 0) >= 20:
+            raise ServiceError(
+                429,
+                "WORKSPACE_QUOTA_EXCEEDED",
+                "This temporary session workspace is limited to 20 active datasets. Delete an older dataset to continue.",
+            )
     req_hash, cached = check_idempotency(
         session,
         workspace_id=ctx.workspace_id,

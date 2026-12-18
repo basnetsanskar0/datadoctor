@@ -328,6 +328,32 @@ def test_expired_lease_reclamation(tmp_path: Path) -> None:
     assert execute_run(app.state.session_factory, app.state.storage, settings, run_id, claimed2[1]) == "succeeded"
 
 
+def test_public_mode_allows_uploads_and_isolates(tmp_path: Path) -> None:
+    app, _ = _make_app(tmp_path, mode="public")
+    c1 = TestClient(app)
+    c2 = TestClient(app)
+
+    s1 = c1.get("/api/v1/session").json()
+    s2 = c2.get("/api/v1/session").json()
+    assert s1["mode"] == "public"
+    assert s1["uploads_enabled"] is True
+    assert s1["is_demo"] is False
+    assert s1["workspace_id"] != s2["workspace_id"]
+
+    ds_id = c1.post("/api/v1/datasets", json={"name": "User upload"}).json()["id"]
+    up = c1.post(
+        f"/api/v1/datasets/{ds_id}/uploads",
+        files={"file": ("orders.csv", b"order_id,amount\n0001,12.50\n", "text/csv")},
+    )
+    assert up.status_code == 202
+    _drain(app)
+    run = c1.get(f"/api/v1/runs/{up.json()['run_id']}").json()["run"]
+    assert run["state"] == "succeeded"
+
+    assert c2.get("/api/v1/datasets").json()["datasets"] == []
+    assert c2.get(f"/api/v1/datasets/{ds_id}").status_code == 404
+
+
 def test_hosted_mode_safety_checks(tmp_path: Path) -> None:
     with pytest.raises(RuntimeError, match="SQLite"):
         Settings(

@@ -1,5 +1,5 @@
 export interface SessionInfo {
-  mode: "local" | "demo" | "hosted";
+  mode: "local" | "public" | "demo" | "hosted";
   workspace_id: string;
   workspace_name: string;
   user_id: string;

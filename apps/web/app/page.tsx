@@ -323,8 +323,10 @@ export default function HomePage() {
       </section>
 
       <section className="rounded-lg border border-slate-200 bg-white px-5 py-4 text-xs text-slate-600">
-        <strong className="font-semibold text-slate-800">Retention &amp; safety:</strong>{" "}
-        {session?.mode === "demo"
+        <strong className="font-semibold text-slate-800">Retention &amp; privacy:</strong>{" "}
+        {session?.mode === "public"
+          ? "Each browser session gets its own isolated private workspace. Uploaded files and workspaces expire automatically after 24 hours (previews and exports after 1 hour) and may reset on server restart. Avoid uploading regulated or confidential data."
+          : session?.mode === "demo"
           ? "Temporary sample workspaces expire automatically after 24 hours. Previews and exports expire after 1 hour. No arbitrary uploads are accepted."
           : `Private local storage under DATA_ROOT. Temporary previews and exports expire after ${Math.round(
               (session?.limits.preview_ttl_seconds || 3600) / 60

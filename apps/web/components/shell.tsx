@@ -57,10 +57,12 @@ export function AppShell({ children }: { children: ReactNode }) {
                 title={`Workspace ID: ${session.workspace_id}`}
               >
                 <Lock className="h-3 w-3 text-slate-500" aria-hidden="true" />
-                {session.mode === "demo"
-                  ? "Isolated demo workspace"
+                {session.mode === "public"
+                  ? "Private session"
+                  : session.mode === "demo"
+                  ? "Sample workspace"
                   : session.mode === "local"
-                  ? "Local private workspace"
+                  ? "Local workspace"
                   : session.workspace_name}
               </span>
             )}

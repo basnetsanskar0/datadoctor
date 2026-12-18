@@ -81,15 +81,22 @@ def ensure_local_workspace(session: Session) -> AuthContext:
     )
 
 
-def create_demo_workspace(session: Session, settings: Settings) -> AuthContext:
+def create_ephemeral_workspace(
+    session: Session,
+    settings: Settings,
+    *,
+    is_demo: bool = True,
+    name: str | None = None,
+) -> AuthContext:
     expires_at = utcnow() + dt.timedelta(seconds=settings.demo_workspace_ttl_seconds)
     ws = Workspace(
         id=new_uuid(),
-        name="Sample workspace",
-        is_demo=True,
+        name=name or ("Sample workspace" if is_demo else "Private session"),
+        is_demo=is_demo,
         expires_at=expires_at,
     )
-    user_id = f"demo-{secrets.token_hex(8)}"
+    prefix = "demo" if is_demo else "anon"
+    user_id = f"{prefix}-{secrets.token_hex(8)}"
     session.add(ws)
     session.flush()
     mem = Membership(id=new_uuid(), workspace_id=ws.id, user_id=user_id, role="owner")
@@ -100,9 +107,13 @@ def create_demo_workspace(session: Session, settings: Settings) -> AuthContext:
         workspace_name=ws.name,
         user_id=user_id,
         role=mem.role,
-        is_demo=True,
+        is_demo=is_demo,
         expires_at=expires_at,
     )
+
+
+def create_demo_workspace(session: Session, settings: Settings) -> AuthContext:
+    return create_ephemeral_workspace(session, settings, is_demo=True, name="Sample workspace")
 
 
 def _decode_cookie(
@@ -178,7 +189,12 @@ def require_auth(
         return ctx
 
     if settings.app_mode == "demo":
-        ctx = create_demo_workspace(session, settings)
+        ctx = create_ephemeral_workspace(session, settings, is_demo=True)
+        issue_session_cookie(response, settings, ctx)
+        return ctx
+
+    if settings.app_mode == "public":
+        ctx = create_ephemeral_workspace(session, settings, is_demo=False, name="Private session")
         issue_session_cookie(response, settings, ctx)
         return ctx
 

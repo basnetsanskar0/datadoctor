@@ -2,9 +2,9 @@
 set -eu
 
 export DATA_ROOT="${DATA_ROOT:-/data}"
-export DATABASE_URL="${DATABASE_URL:-sqlite:////data/demo.db}"
+export DATABASE_URL="${DATABASE_URL:-sqlite:////data/datadoctor.db}"
 export EXAMPLES_DIR="${EXAMPLES_DIR:-/app/examples}"
-export APP_MODE="${APP_MODE:-demo}"
+export APP_MODE="${APP_MODE:-public}"
 export POLARS_MAX_THREADS="${POLARS_MAX_THREADS:-1}"
 export NODE_OPTIONS="${NODE_OPTIONS:---max-old-space-size=256}"
 export PORT="${PORT:-3000}"
@@ -22,14 +22,14 @@ fi
 
 mkdir -p "${DATA_ROOT}/objects"
 
-echo "[demo] Running Alembic migrations..."
+echo "[datadoctor] Running Alembic migrations..."
 cd /app/backend
 alembic upgrade head
 
-echo "[demo] Starting background worker..."
+echo "[datadoctor] Starting background worker..."
 datadoctor-worker &
 
-echo "[demo] Starting FastAPI backend on 127.0.0.1:8000..."
+echo "[datadoctor] Starting FastAPI backend on 127.0.0.1:8000..."
 uvicorn datadoctor.api.main:get_app --factory --host 127.0.0.1 --port 8000 --workers 1 &
 
 # Wait briefly for API readiness before serving web traffic
@@ -42,7 +42,7 @@ while [ "$i" -lt 30 ]; do
   sleep 0.5
 done
 
-echo "[demo] Starting Next.js web server on 0.0.0.0:${PORT}..."
+echo "[datadoctor] Starting Next.js web server on 0.0.0.0:${PORT}..."
 cd /app/web
 export HOSTNAME="0.0.0.0"
 export NODE_ENV="production"
