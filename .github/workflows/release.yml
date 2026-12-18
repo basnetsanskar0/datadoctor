@@ -1,0 +1,107 @@
+name: Build & Publish Desktop Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (e.g. v0.1.0)"
+        required: true
+        default: "v0.1.0"
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            artifact_name: DataDoctor-windows-x64.exe
+            built_file: dist/DataDoctor.exe
+          - os: macos-latest
+            artifact_name: DataDoctor-macos-arm64
+            built_file: dist/DataDoctor
+          - os: ubuntu-latest
+            artifact_name: DataDoctor-linux-x64
+            built_file: dist/DataDoctor
+
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: apps/web/package-lock.json
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install Linux WebKitGTK (for pywebview)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y python3-gi python3-gi-cairo gir1.2-gtk-3.0 gir1.2-webkit2-4.1
+
+      - name: Build static Next.js frontend
+        working-directory: apps/web
+        env:
+          NEXT_STATIC_EXPORT: "1"
+        run: |
+          npm ci --no-audit --no-fund
+          npm run build
+
+      - name: Install Python backend + desktop build tools
+        working-directory: backend
+        run: |
+          python -m pip install --upgrade pip
+          pip install ".[desktop]"
+
+      - name: Build standalone executable with PyInstaller
+        run: pyinstaller --noconfirm desktop/datadoctor.spec
+
+      - name: Smoke test built executable
+        shell: bash
+        run: |
+          if [ "${{ runner.os }}" = "Windows" ]; then
+            ./dist/DataDoctor.exe --smoke-test
+          else
+            ./dist/DataDoctor --smoke-test
+          fi
+
+      - name: Stage release asset
+        shell: bash
+        run: |
+          mkdir -p release-assets
+          cp "${{ matrix.built_file }}" "release-assets/${{ matrix.artifact_name }}"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact_name }}
+          path: release-assets/${{ matrix.artifact_name }}
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Create / update GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.tag || github.ref_name }}
+          name: DataDoctor ${{ inputs.tag || github.ref_name }}
+          draft: false
+          prerelease: false
+          generate_release_notes: true
+          files: release-assets/*

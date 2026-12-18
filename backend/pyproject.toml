@@ -27,10 +27,15 @@ dev = [
     "ruff>=0.7.0,<1.0.0",
     "mypy>=1.13.0,<2.0.0",
 ]
+desktop = [
+    "pywebview>=5.0.0,<7.0.0",
+    "pyinstaller>=6.10.0,<7.0.0",
+]
 
 [project.scripts]
 datadoctor = "datadoctor.cli:main"
 datadoctor-worker = "datadoctor.worker.main:main"
+datadoctor-desktop = "datadoctor.desktop:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

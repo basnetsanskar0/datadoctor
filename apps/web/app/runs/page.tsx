@@ -67,7 +67,7 @@ export default function RunsPage() {
                   <td className="px-4 py-2.5 text-xs text-slate-500">{formatDateTime(r.created_at)}</td>
                   <td className="px-4 py-2.5 text-right">
                     <Link
-                      href={`/runs/${r.id}`}
+                      href={`/run?id=${r.id}`}
                       className="inline-flex items-center gap-1 rounded-md border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
                     >
                       Details

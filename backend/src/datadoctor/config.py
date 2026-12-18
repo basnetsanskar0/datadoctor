@@ -26,6 +26,7 @@ class Settings(BaseSettings):
     storage_backend: Literal["local", "s3"] = Field(default="local", alias="STORAGE_BACKEND")
     data_root: Path = Field(default=Path("./data"), alias="DATA_ROOT")
     examples_dir: Path = Field(default=Path("./examples"), alias="EXAMPLES_DIR")
+    static_dir: Path | None = Field(default=None, alias="STATIC_DIR")
 
     bind_host: str = Field(default="127.0.0.1", alias="BIND_HOST")
     bind_port: int = Field(default=8000, alias="BIND_PORT")

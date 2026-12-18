@@ -1,8 +1,8 @@
 "use client";
 
-import { use } from "react";
+import { Suspense } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, RotateCw } from "lucide-react";
 import { api } from "@/lib/api/client";
@@ -10,20 +10,23 @@ import { formatDateTime } from "@/lib/formatting/format";
 import { StatusBadge } from "@/components/status-badge";
 import type { SchemaDiff } from "@/lib/api/types";
 
-export default function RunDetailPage({ params }: { params: Promise<{ id: string }> }) {
-  const { id } = use(params);
+function RunDetailInner() {
+  const searchParams = useSearchParams();
+  const id = searchParams.get("id") || "";
   const router = useRouter();
   const qc = useQueryClient();
 
   const { data, isLoading, error } = useQuery({
     queryKey: ["run", id],
     queryFn: () => api.getRun(id),
+    enabled: Boolean(id),
     refetchInterval: (q) => {
       const st = q.state.data?.run.state;
       return st && ["queued", "running"].includes(st) ? 1000 : false;
     },
   });
 
+  if (!id) return <div className="p-6 text-sm text-rose-700">Missing run ID.</div>;
   if (isLoading) return <div className="p-6 text-sm text-slate-500">Loading run...</div>;
   if (error || !data) {
     return (
@@ -42,7 +45,7 @@ export default function RunDetailPage({ params }: { params: Promise<{ id: string
   async function handleRetry() {
     const res = await api.retryRun(run.id);
     await qc.invalidateQueries({ queryKey: ["runs"] });
-    router.push(`/runs/${res.run_id}`);
+    router.push(`/run?id=${res.run_id}`);
   }
 
   return (
@@ -50,7 +53,7 @@ export default function RunDetailPage({ params }: { params: Promise<{ id: string
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="space-y-1">
           <Link
-            href={`/datasets/${run.dataset_id}?tab=runs`}
+            href={`/dataset?id=${run.dataset_id}&tab=runs`}
             className="inline-flex items-center gap-1 text-xs font-medium text-slate-500 hover:text-slate-900"
           >
             <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
@@ -145,5 +148,13 @@ export default function RunDetailPage({ params }: { params: Promise<{ id: string
         </ol>
       </div>
     </div>
+  );
+}
+
+export default function RunDetailPage() {
+  return (
+    <Suspense fallback={<div className="p-6 text-sm text-slate-500">Loading run...</div>}>
+      <RunDetailInner />
+    </Suspense>
   );
 }

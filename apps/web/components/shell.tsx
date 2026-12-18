@@ -15,8 +15,8 @@ export function AppShell({ children }: { children: ReactNode }) {
   });
 
   const navItems = [
-    { href: "/", label: "Datasets", icon: Database, active: pathname === "/" || pathname.startsWith("/datasets") },
-    { href: "/runs", label: "Runs", icon: Activity, active: pathname.startsWith("/runs") },
+    { href: "/", label: "Datasets", icon: Database, active: pathname === "/" || pathname.startsWith("/dataset") || pathname.startsWith("/version") },
+    { href: "/runs", label: "Runs", icon: Activity, active: pathname.startsWith("/run") },
   ];
 
   return (

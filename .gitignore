@@ -5,6 +5,8 @@
 __pycache__/
 node_modules/
 .next/
+apps/web/out/
+build/
 /data/
 /backend/data/
 /runs/

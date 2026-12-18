@@ -45,7 +45,7 @@ export default function HomePage() {
         throw new Error(run.error_message || `Sample ingest ended in state ${run.state}`);
       }
       await qc.invalidateQueries({ queryKey: ["datasets"] });
-      router.push(`/datasets/${ds.id}?tab=import`);
+      router.push(`/dataset?id=${ds.id}&tab=import`);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to start sample");
       setBusyMessage(null);
@@ -73,7 +73,7 @@ export default function HomePage() {
         return;
       }
       await qc.invalidateQueries({ queryKey: ["datasets"] });
-      router.push(`/datasets/${ds.id}?tab=import`);
+      router.push(`/dataset?id=${ds.id}&tab=import`);
     } catch (err) {
       const msg = err instanceof ApiError ? `${err.code}: ${err.message}` : (err as Error).message;
       setError(msg);
@@ -257,7 +257,7 @@ export default function HomePage() {
                 {datasets.map((ds) => (
                   <tr key={ds.id} className="hover:bg-slate-50/80">
                     <td className="px-4 py-3 font-medium text-slate-900">
-                      <Link href={`/datasets/${ds.id}`} className="hover:text-accent-700 hover:underline">
+                      <Link href={`/dataset?id=${ds.id}`} className="hover:text-accent-700 hover:underline">
                         {ds.name}
                       </Link>
                       <div className="text-xs font-normal text-slate-500 tabular-nums">
@@ -298,7 +298,7 @@ export default function HomePage() {
                     <td className="px-4 py-3 text-right">
                       <div className="inline-flex items-center gap-2">
                         <Link
-                          href={`/datasets/${ds.id}`}
+                          href={`/dataset?id=${ds.id}`}
                           className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
                         >
                           Open

@@ -10,7 +10,8 @@ from typing import Any
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
 
 from datadoctor import ENGINE_VERSION
 from datadoctor.adapters.db import build_engine, build_session_factory, init_db
@@ -83,6 +84,36 @@ def create_app(
         return {"status": "ok", "mode": cfg.app_mode, "engine_version": ENGINE_VERSION}
 
     app.include_router(v1_router)
+
+    if cfg.static_dir is not None:
+        static_root = cfg.static_dir.resolve()
+        if static_root.is_dir():
+            next_assets = static_root / "_next"
+            if next_assets.is_dir():
+                app.mount("/_next", StaticFiles(directory=str(next_assets)), name="next_assets")
+
+            @app.get("/{full_path:path}", include_in_schema=False)
+            def serve_spa(full_path: str) -> FileResponse:
+                rel = full_path.strip("/")
+                candidates = [
+                    static_root / rel,
+                    static_root / rel / "index.html",
+                    static_root / f"{rel}.html",
+                ] if rel else [static_root / "index.html"]
+                for cand in candidates:
+                    try:
+                        resolved = cand.resolve()
+                    except OSError:
+                        continue
+                    if (
+                        resolved.is_file()
+                        and (resolved == static_root or static_root in resolved.parents)
+                    ):
+                        return FileResponse(resolved)
+                not_found = static_root / "404.html"
+                if not_found.is_file():
+                    return FileResponse(not_found, status_code=404)
+                return FileResponse(static_root / "index.html")
 
     if check_startup and cfg.inline_worker:
         from datadoctor.worker.execute import run_once

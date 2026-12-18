@@ -1,6 +1,6 @@
 "use client";
 
-import { use, useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useSearchParams, useRouter } from "next/navigation";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -63,13 +63,9 @@ type RuleDraft = {
   oneOfText: string;
 };
 
-export default function DatasetWorkspacePage({
-  params,
-}: {
-  params: Promise<{ id: string }>;
-}) {
-  const { id } = use(params);
+function DatasetWorkspaceInner() {
   const searchParams = useSearchParams();
+  const id = searchParams.get("id") || "";
   const router = useRouter();
   const qc = useQueryClient();
   const uploadInputRef = useRef<HTMLInputElement | null>(null);
@@ -114,6 +110,7 @@ export default function DatasetWorkspacePage({
   const { data: dataset, isLoading } = useQuery({
     queryKey: ["dataset", id],
     queryFn: () => api.getDataset(id),
+    enabled: Boolean(id),
   });
 
   const activeVersion = useMemo(() => {
@@ -224,7 +221,7 @@ export default function DatasetWorkspacePage({
 
   function switchTab(next: TabId) {
     setTab(next);
-    router.replace(`/datasets/${id}?tab=${next}`, { scroll: false });
+    router.replace(`/dataset?id=${id}&tab=${next}`, { scroll: false });
   }
 
   function updateSteps(next: RecipeStep[]) {
@@ -1493,7 +1490,7 @@ export default function DatasetWorkspacePage({
                       <tr key={v.id} className="hover:bg-slate-50/70">
                         <td className="px-4 py-3 font-mono font-semibold text-slate-900 tabular-nums">
                           <Link
-                            href={`/datasets/${id}/versions/${v.id}`}
+                            href={`/version?datasetId=${id}&id=${v.id}`}
                             className="text-accent-700 hover:underline"
                           >
                             v{v.sequence}
@@ -1650,7 +1647,7 @@ export default function DatasetWorkspacePage({
                       <td className="px-4 py-2.5 text-slate-500">{formatDateTime(r.created_at)}</td>
                       <td className="px-4 py-2.5 text-right">
                         <Link
-                          href={`/runs/${r.id}`}
+                          href={`/run?id=${r.id}`}
                           className="text-accent-700 font-medium hover:underline"
                         >
                           Inspect
@@ -1665,5 +1662,13 @@ export default function DatasetWorkspacePage({
         </>
       )}
     </div>
+  );
+}
+
+export default function DatasetWorkspacePage() {
+  return (
+    <Suspense fallback={<div className="p-8 text-sm text-slate-500">Loading dataset workspace...</div>}>
+      <DatasetWorkspaceInner />
+    </Suspense>
   );
 }

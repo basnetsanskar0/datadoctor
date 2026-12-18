@@ -1,12 +1,14 @@
 "use client";
 
-import { use } from "react";
+import { Suspense } from "react";
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "@/lib/api/client";
 
-export default function PipelineRedirectPage({ params }: { params: Promise<{ id: string }> }) {
-  const { id } = use(params);
+function PipelineRedirectInner() {
+  const searchParams = useSearchParams();
+  const id = searchParams.get("id") || "";
   const { data } = useQuery({ queryKey: ["datasets"], queryFn: api.listDatasets });
 
   return (
@@ -20,7 +22,7 @@ export default function PipelineRedirectPage({ params }: { params: Promise<{ id:
         {(data?.datasets || []).map((ds) => (
           <Link
             key={ds.id}
-            href={`/datasets/${ds.id}?tab=dataflow`}
+            href={`/dataset?id=${ds.id}&tab=dataflow`}
             className="rounded-md border border-slate-200 px-3 py-1.5 text-xs font-medium text-accent-700 hover:bg-slate-50"
           >
             Open {ds.name} → DataFlow
@@ -28,5 +30,13 @@ export default function PipelineRedirectPage({ params }: { params: Promise<{ id:
         ))}
       </div>
     </div>
+  );
+}
+
+export default function PipelineRedirectPage() {
+  return (
+    <Suspense fallback={<div className="p-6 text-sm text-slate-500">Loading pipeline...</div>}>
+      <PipelineRedirectInner />
+    </Suspense>
   );
 }

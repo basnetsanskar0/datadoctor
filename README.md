@@ -2,7 +2,9 @@
 
 **Find problems, review the proposed corrections, approve immutable versions, and replay a trusted recipe on the next file.**
 
-**Live app:** https://datadoctor-4oxk.onrender.com *(free tier — first request after 15 min idle takes ~50s to wake up)*
+**Download the desktop app (Windows / macOS / Linux):** [GitHub Releases](https://github.com/basnetsanskar0/datadoctor/releases/latest) — standalone native executable, no Python, Node.js, or Docker required. All data stays private on your machine (`%LOCALAPPDATA%\DataDoctor` on Windows, `~/Library/Application Support/DataDoctor` on macOS, `~/.local/share/datadoctor` on Linux).
+
+*(First-time Windows note: because the `.exe` is unsigned, Windows SmartScreen may show **More info → Run anyway**.)*
 
 DataDoctor is a full-stack tabular data quality web application with an integrated **DataFlow** visual pipeline editor. One application, one rule engine, and one execution history.
 

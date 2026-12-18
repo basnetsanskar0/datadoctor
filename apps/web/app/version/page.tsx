@@ -1,33 +1,36 @@
 "use client";
 
-import { use } from "react";
+import { Suspense } from "react";
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowLeft } from "lucide-react";
 import { api } from "@/lib/api/client";
 import { formatDateTime, formatScore } from "@/lib/formatting/format";
 import { StatusBadge } from "@/components/status-badge";
 
-export default function VersionDetailPage({
-  params,
-}: {
-  params: Promise<{ id: string; versionId: string }>;
-}) {
-  const { id, versionId } = use(params);
+function VersionDetailInner() {
+  const searchParams = useSearchParams();
+  const id = searchParams.get("datasetId") || "";
+  const versionId = searchParams.get("id") || "";
+
   const { data, isLoading } = useQuery({
     queryKey: ["version", versionId],
     queryFn: () => api.getVersion(versionId),
+    enabled: Boolean(versionId),
   });
 
+  if (!versionId) return <div className="p-6 text-sm text-rose-700">Missing version ID.</div>;
   if (isLoading) return <div className="p-6 text-sm text-slate-500">Loading version lineage...</div>;
   if (!data) return <div className="p-6 text-sm text-rose-700">Version not found.</div>;
 
   const { version, lineage, scans } = data;
+  const datasetId = id || version.dataset_id;
   return (
     <div className="space-y-6">
       <div className="space-y-1">
         <Link
-          href={`/datasets/${id}?tab=versions`}
+          href={`/dataset?id=${datasetId}&tab=versions`}
           className="inline-flex items-center gap-1 text-xs font-medium text-slate-500 hover:text-slate-900"
         >
           <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
@@ -63,7 +66,7 @@ export default function VersionDetailPage({
             <dt className="text-slate-500">Produced by run</dt>
             <dd className="font-mono mt-0.5">
               {lineage.produced_by_run_id ? (
-                <Link href={`/runs/${lineage.produced_by_run_id}`} className="text-accent-700 hover:underline">
+                <Link href={`/run?id=${lineage.produced_by_run_id}`} className="text-accent-700 hover:underline">
                   {lineage.produced_by_run_id}
                 </Link>
               ) : (
@@ -106,5 +109,13 @@ export default function VersionDetailPage({
         )}
       </div>
     </div>
+  );
+}
+
+export default function VersionDetailPage() {
+  return (
+    <Suspense fallback={<div className="p-6 text-sm text-slate-500">Loading version lineage...</div>}>
+      <VersionDetailInner />
+    </Suspense>
   );
 }
