@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import logging
+import threading
+import time
 import uuid
 from typing import Any
 
@@ -80,6 +83,26 @@ def create_app(
         return {"status": "ok", "mode": cfg.app_mode, "engine_version": ENGINE_VERSION}
 
     app.include_router(v1_router)
+
+    if check_startup and cfg.inline_worker:
+        from datadoctor.worker.execute import run_once
+
+        logger = logging.getLogger("datadoctor.inline_worker")
+
+        def _worker_loop() -> None:
+            logger.info("Inline worker thread started (poll=%.2fs)", cfg.worker_poll_interval_seconds)
+            while True:
+                try:
+                    did_work = run_once(session_factory, store, cfg)
+                except Exception:
+                    logger.exception("Unexpected error in inline worker thread")
+                    did_work = False
+                if not did_work:
+                    time.sleep(cfg.worker_poll_interval_seconds)
+
+        t = threading.Thread(target=_worker_loop, name="datadoctor-worker", daemon=True)
+        t.start()
+
     return app
 
 

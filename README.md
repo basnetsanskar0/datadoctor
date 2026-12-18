@@ -2,7 +2,7 @@
 
 **Find problems, review the proposed corrections, approve immutable versions, and replay a trusted recipe on the next file.**
 
-**Live app:** https://datadoctor-demo.onrender.com *(free tier — first request after 15 min idle takes ~50s to wake up)*
+**Live app:** https://datadoctor-4oxk.onrender.com *(free tier — first request after 15 min idle takes ~50s to wake up)*
 
 DataDoctor is a full-stack tabular data quality web application with an integrated **DataFlow** visual pipeline editor. One application, one rule engine, and one execution history.
 

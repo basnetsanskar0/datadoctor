@@ -43,7 +43,8 @@ ENV APP_MODE=public \
     DATA_ROOT=/data \
     DATABASE_URL=sqlite:////data/datadoctor.db \
     EXAMPLES_DIR=/app/examples \
-    PORT=3000
+    INLINE_WORKER=true \
+    PORT=10000
 
-EXPOSE 3000
+EXPOSE 10000
 CMD ["/app/render-entrypoint.sh"]

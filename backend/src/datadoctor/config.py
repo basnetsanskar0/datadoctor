@@ -43,6 +43,7 @@ class Settings(BaseSettings):
     allowed_origins: str = Field(default="http://127.0.0.1:3000,http://localhost:3000", alias="ALLOWED_ORIGINS")
 
     worker_concurrency: int = Field(default=1, alias="WORKER_CONCURRENCY")
+    inline_worker: bool = Field(default=False, alias="INLINE_WORKER")
     job_timeout_seconds: int = Field(default=300, alias="JOB_TIMEOUT_SECONDS")
     lease_seconds: int = Field(default=60, alias="LEASE_SECONDS")
     worker_poll_interval_seconds: float = Field(default=0.5, alias="WORKER_POLL_INTERVAL_SECONDS")
