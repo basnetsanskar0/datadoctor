@@ -22,7 +22,7 @@ export function Panel({
   className?: string;
 }) {
   return (
-    <div className={`rounded-xl border border-line bg-surface ${className}`}>
+    <div className={`dd-panel rounded-xl border border-line bg-surface ${className}`}>
       {children}
     </div>
   );

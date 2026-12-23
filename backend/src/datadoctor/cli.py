@@ -11,6 +11,7 @@ from pathlib import Path
 from datadoctor import ENGINE_VERSION
 from datadoctor.core.canonical import sha256_bytes
 from datadoctor.core.drift import compare_schema
+from datadoctor.core.excel import ingest_xlsx_bytes
 from datadoctor.core.ingest import IngestError, ingest_csv_bytes
 from datadoctor.core.policy import Policy, load_policy
 from datadoctor.core.profile import profile_table
@@ -25,7 +26,7 @@ def _cmd_scan(args: argparse.Namespace) -> int:
     policy_path = Path(args.policy)
     raw = csv_path.read_bytes()
     try:
-        ingested = ingest_csv_bytes(raw)
+        ingested = ingest_xlsx_bytes(raw, sheet=args.sheet) if args.csv.lower().endswith(".xlsx") else ingest_csv_bytes(raw)
     except IngestError as exc:
         print(f"{exc.code}: {exc.message}", file=sys.stderr)
         return 1
@@ -49,7 +50,7 @@ def _cmd_scan(args: argparse.Namespace) -> int:
 def _cmd_profile(args: argparse.Namespace) -> int:
     raw = Path(args.csv).read_bytes()
     try:
-        ingested = ingest_csv_bytes(raw)
+        ingested = ingest_xlsx_bytes(raw, sheet=args.sheet) if args.csv.lower().endswith(".xlsx") else ingest_csv_bytes(raw)
     except IngestError as exc:
         print(f"{exc.code}: {exc.message}", file=sys.stderr)
         return 1
@@ -64,7 +65,7 @@ def _cmd_preview(args: argparse.Namespace) -> int:
     recipe_path = Path(args.recipe)
     raw = csv_path.read_bytes()
     try:
-        ingested = ingest_csv_bytes(raw)
+        ingested = ingest_xlsx_bytes(raw, sheet=args.sheet) if args.csv.lower().endswith(".xlsx") else ingest_csv_bytes(raw)
     except IngestError as exc:
         print(f"{exc.code}: {exc.message}", file=sys.stderr)
         return 1
@@ -149,16 +150,16 @@ def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(prog="datadoctor", description="DataDoctor CLI")
     sub = parser.add_subparsers(dest="command", required=True)
 
-    p_scan = sub.add_parser("scan", help="Scan a CSV against a policy JSON")
+    p_scan = sub.add_parser("scan", help="Scan a CSV or XLSX against a policy JSON")
     p_scan.add_argument("csv")
     p_scan.add_argument("--policy", required=True)
     p_scan.set_defaults(func=_cmd_scan)
 
-    p_prof = sub.add_parser("profile", help="Profile a CSV")
+    p_prof = sub.add_parser("profile", help="Profile a CSV or XLSX")
     p_prof.add_argument("csv")
     p_prof.set_defaults(func=_cmd_profile)
 
-    p_prev = sub.add_parser("preview", help="Preview a recipe against a CSV and policy")
+    p_prev = sub.add_parser("preview", help="Preview a recipe against a CSV or XLSX and policy")
     p_prev.add_argument("csv")
     p_prev.add_argument("--policy", required=True)
     p_prev.add_argument("--recipe", required=True)
@@ -170,6 +171,8 @@ def main(argv: list[str] | None = None) -> None:
     p_contracts.add_argument("--out-dir", default="../contracts")
     p_contracts.set_defaults(func=_cmd_export_contracts)
 
+    for command in (p_scan, p_prof, p_prev):
+        command.add_argument("--sheet", type=int, default=1, help="Excel worksheet number, starting at 1")
     args = parser.parse_args(argv)
     raise SystemExit(args.func(args))
 

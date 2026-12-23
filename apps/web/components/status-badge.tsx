@@ -45,7 +45,7 @@ const STYLES: Record<string, { cls: string; dot: string; label: string; icon: ty
   succeeded: {
     cls: "bg-emerald-500/10 text-emerald-400 border-emerald-500/25",
     dot: "bg-emerald-400",
-    label: "Healthy",
+    label: "Succeeded",
     icon: CheckCircle2,
   },
   failed: {

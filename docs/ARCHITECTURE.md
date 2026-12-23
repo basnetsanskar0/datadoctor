@@ -26,7 +26,7 @@ The user keeps control of their data. Uploads are immutable. A scan never change
 
 **First release.** A private local workspace, one UTF-8 CSV per upload, a reviewable rule policy, profiling, issue evidence, three operations, before/after comparison, immutable versions, cleaned CSV, JSON report and reusable recipes. Ship the public demo with synthetic data only until user isolation and retention controls exist.
 
-**Later releases.** Visual pipelines, an authenticated API connector, Excel import, schema comparisons, scheduled checks, alerts, optional anomaly detection and text explanations. Keep a usable core without paid services or model credentials.
+**Later releases.** Visual pipelines, an authenticated API connector, schema comparisons, scheduled checks, alerts, optional anomaly detection and text explanations. Keep a usable core without paid services or model credentials.
 
 ## 2. A worked example you can check by hand
 
@@ -344,7 +344,7 @@ Use UUID primary keys, UTC timestamps and workspace scope throughout. Keep large
 
 Use unique constraints for dataset plus sequence, pipeline plus revision, run plus event number, approval per preview, output version per publishing run and actor plus operation plus idempotency key within a workspace. Index runs by state and availability, versions by dataset and sequence, findings by scan and severity. Add `available_at`, start/end timestamps and last heartbeat to the run model.
 
-**Storage paths** are generated internally. Use keys such as `workspaces/{workspace_id}/datasets/{dataset_id}/artifacts/{artifact_id}/snapshot.parquet`. Store the original CSV, Parquet snapshot, profile JSON, candidate snapshot, change set and exports separately. Include file hashes and format versions. No public bucket reads. Local storage implements the same put, open, verify and delete methods as the hosted adapter.
+**Storage paths** are generated internally. Use keys such as `workspaces/{workspace_id}/datasets/{dataset_id}/artifacts/{artifact_id}/snapshot.parquet`. Store the original CSV or XLSX, Parquet snapshot, profile JSON, candidate snapshot, change set and exports separately. Include file hashes and format versions. No public bucket reads. Local storage implements the same put, open, verify and delete methods as the hosted adapter.
 
 **Lineage.** From any output, navigate to the publishing run, approved preview, source version, policy, recipe revision and source file hash. When restoring a previous version, create a new head with a reference to the restored source and previous head. Do not overwrite history. Retain referenced artifacts until every reference is removed. Dataset deletion schedules removal of the full artifact graph, including previews and exports.
 
@@ -461,7 +461,7 @@ The browser polls the returned run ID until terminal, with bounded backoff. The 
 | Data dictionary | Export inferred and confirmed types, units supplied by the user, null rates, accepted ranges, definitions and policy revision. Mark generated descriptions as suggestions. |
 | Reproducible code export | Emit a recipe JSON plus a small runner using the same pinned engine, input digest and dependency lock. Never generate executable code from an untrusted cell. |
 | Alerts and scheduling | Let users choose a schedule, time zone, active revision and verified destination. Alert on failures, blocked drift and threshold breaches. Include a private run link and no raw values. |
-| Excel | Add XLSX with sheet selection, decompression bounds and explicit handling of formulas and date systems. Do not execute workbook content. |
+| Excel | Version 0.3 reads one numbered XLSX worksheet in the worker. It checks archive limits and rejects formulas and error cells. Exports use literal text cells. |
 
 ## 12. How to implement it, in order
 

@@ -54,11 +54,11 @@ type TabId = "overview" | "import" | "issues" | "review" | "dataflow" | "version
 
 const TABS: { id: TabId; label: string; icon: typeof Activity }[] = [
   { id: "overview", label: "Diagnostics", icon: CheckCircle2 },
-  { id: "import", label: "Explorer", icon: SlidersHorizontal },
+  { id: "import", label: "Data & rules", icon: SlidersHorizontal },
   { id: "issues", label: "Issues", icon: AlertTriangle },
   { id: "review", label: "Review", icon: FileSpreadsheet },
   { id: "dataflow", label: "DataFlow", icon: Workflow },
-  { id: "versions", label: "Versions", icon: History },
+  { id: "versions", label: "Versions & export", icon: History },
   { id: "runs", label: "Runs", icon: Activity },
 ];
 
@@ -75,6 +75,7 @@ function DatasetWorkspaceInner() {
   const router = useRouter();
   const qc = useQueryClient();
   const { notify } = useToast();
+  const [sheet, setSheet] = useState(1);
   const uploadInputRef = useRef<HTMLInputElement | null>(null);
 
   const initialTab = (searchParams.get("tab") as TabId) || "overview";
@@ -93,7 +94,7 @@ function DatasetWorkspaceInner() {
   const [colFilter, setColFilter] = useState("");
 
   // Recipe / DataFlow draft
-  const [pipelineName, setPipelineName] = useState("Monthly orders");
+  const [pipelineName, setPipelineName] = useState("Cleaning steps");
   const [steps, setSteps] = useState<RecipeStep[]>([]);
   const [layout, setLayout] = useState<{ nodes: Record<string, { x: number; y: number }> }>({
     nodes: {},
@@ -344,11 +345,11 @@ function DatasetWorkspaceInner() {
 
   async function savePipelineRevision(useGraph: boolean): Promise<string> {
     if (!latestPolicy) {
-      throw new Error("Confirm a rule policy in Explorer & Policy before saving a pipeline.");
+      throw new Error("Confirm a rule policy in Data & rules before saving a pipeline.");
     }
     let pipelineId = dataset?.pipelines.find((p) => p.name === pipelineName.trim())?.id;
     if (!pipelineId) {
-      const created = await api.createPipeline(id, pipelineName.trim() || "Monthly orders");
+      const created = await api.createPipeline(id, pipelineName.trim() || "Cleaning steps");
       pipelineId = created.id;
     }
     const payload = useGraph
@@ -483,7 +484,7 @@ function DatasetWorkspaceInner() {
     setBannerInfo(null);
     setBusy(`Uploading ${file.name} as a new immutable version...`);
     try {
-      const { run_id } = await api.uploadCsv(id, file);
+      const { run_id } = await api.uploadCsv(id, file, /\.xlsx$/i.test(file.name) ? sheet : 1);
       const run = await waitForRun(run_id);
       if (run.state !== "succeeded" || !run.result_version_id) {
         throw new Error(run.error_message || `Ingest failed (${run.error_code})`);
@@ -491,6 +492,7 @@ function DatasetWorkspaceInner() {
       setSelectedVersionId(run.result_version_id);
       setReplayVersionId(run.result_version_id);
       await qc.invalidateQueries({ queryKey: ["dataset", id] });
+      await qc.invalidateQueries({ queryKey: ["datasets"] });
       setBannerInfo(`Uploaded ${file.name} as a new version.`);
       notify("success", `Uploaded ${file.name}`, "New immutable version created.");
     } catch (e) {
@@ -502,7 +504,7 @@ function DatasetWorkspaceInner() {
 
   async function handleExport(
     versionId: string,
-    format: "csv" | "parquet" | "report_json",
+    format: "csv" | "xlsx" | "parquet" | "report_json",
     mode: "standard" | "spreadsheet_safe" = "standard"
   ) {
     setBannerError(null);
@@ -599,6 +601,7 @@ function DatasetWorkspaceInner() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {dataset.name === "Monthly orders (sample)" && <>
           <button
             type="button"
             disabled={Boolean(busy)}
@@ -615,12 +618,18 @@ function DatasetWorkspaceInner() {
           >
             + March (drift)
           </button>
+          </>}
           {session?.uploads_enabled !== false && (
             <>
+              <label className="text-xs text-ink-secondary">Excel sheet
+                <input type="number" aria-label="Excel worksheet number" min={1} max={2000}
+                  className="ml-2 w-16 rounded-md border bg-surface p-1.5" value={sheet}
+                  onChange={e => setSheet(Math.max(1, Math.min(2000, Math.trunc(Number(e.target.value)))))} />
+              </label>
               <input
                 ref={uploadInputRef}
                 type="file"
-                accept=".csv,text/csv"
+                accept=".csv,.xlsx,text/csv"
                 className="hidden"
                 onChange={(e) => {
                   const f = e.target.files?.[0];
@@ -635,7 +644,7 @@ function DatasetWorkspaceInner() {
                 className="inline-flex items-center gap-1.5 rounded-md bg-elevated border border-line-strong px-3 py-1.5 text-xs font-medium text-ink-primary transition-colors hover:border-brand/50 disabled:opacity-50"
               >
                 <Upload className="h-3.5 w-3.5 text-brand" aria-hidden="true" />
-                Upload next CSV
+                Upload next file
               </button>
             </>
           )}
@@ -658,6 +667,7 @@ function DatasetWorkspaceInner() {
               <button
                 key={t.id}
                 type="button"
+                aria-current={active ? "page" : undefined}
                 onClick={() => switchTab(t.id)}
                 className={`inline-flex shrink-0 items-center gap-1.5 border-b-2 px-2.5 py-2.5 text-xs font-medium transition-colors ${
                   active
@@ -714,7 +724,7 @@ function DatasetWorkspaceInner() {
       {!activeVersion ? (
         <Panel className="p-8 text-center text-xs text-ink-muted">
           No valid version has been ingested for this dataset yet. Check the Runs tab for ingest
-          errors, or upload a valid UTF-8 CSV above.
+          errors, or upload a CSV or XLSX file above.
         </Panel>
       ) : (
         <>
@@ -737,7 +747,7 @@ function DatasetWorkspaceInner() {
                     onClick={() => switchTab("import")}
                     className="rounded-md bg-brand px-3.5 py-2 text-xs font-semibold text-brand-ink hover:bg-brand-strong"
                   >
-                    Open Explorer &amp; Policy
+                    Open Data &amp; rules
                   </button>
                 </Panel>
               ) : (
@@ -970,11 +980,10 @@ function DatasetWorkspaceInner() {
               <Panel className="p-5 space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div>
-                    <h2 className="text-sm font-semibold text-ink-primary">Confirm rule policy</h2>
+                    <h2 className="text-sm font-semibold text-ink-primary">Choose validation rules</h2>
                     <p className="text-xs text-ink-muted mt-0.5">
-                      Raw string ingestion (<code className="font-mono">{activeVersion.schema.encoding || "utf-8"}</code>,
-                      delimiter <code className="font-mono">{activeVersion.schema.delimiter || ","}</code>,{" "}
-                      {activeVersion.row_count} rows). Leading zeros and whitespace are preserved.
+                      {activeVersion.schema.worksheet ? `Excel worksheet ${activeVersion.schema.worksheet}` :
+                        activeVersion.kind === "upload" ? "CSV" : "Saved version"} · {activeVersion.row_count.toLocaleString()} rows · {columns.length} columns
                     </p>
                   </div>
                   <div className="flex flex-wrap gap-2">
@@ -1008,7 +1017,7 @@ function DatasetWorkspaceInner() {
                         <th className="px-3 py-2.5 text-center">Required</th>
                         <th className="px-3 py-2.5 text-center">Key</th>
                         <th className="px-3 py-2.5">Value Rule</th>
-                        <th className="px-3.5 py-2.5">Allowed Values (one_of)</th>
+                        <th className="px-3.5 py-2.5">Allowed values</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-line">
@@ -1099,7 +1108,7 @@ function DatasetWorkspaceInner() {
               <Panel className="overflow-hidden">
                 <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-5 py-3">
                   <h2 className="text-xs font-semibold uppercase tracking-wider text-ink-muted">
-                    Data Explorer (server-side paged)
+                    Data preview
                   </h2>
                   <span className="font-mono text-[11px] text-ink-muted">
                     Spaces rendered as <code>·</code> to expose padding
@@ -1177,7 +1186,7 @@ function DatasetWorkspaceInner() {
             <div className="space-y-4">
               {!scanDetail ? (
                 <Panel className="p-6 text-xs text-ink-secondary">
-                  Run a scan from <strong>Explorer &amp; Policy</strong> to inspect issues.
+                  Run a scan from <strong>Data &amp; rules</strong> to inspect issues.
                 </Panel>
               ) : (
                 <>
@@ -1401,6 +1410,9 @@ function DatasetWorkspaceInner() {
                     </div>
                     <div className="flex items-center gap-2">
                       {previewDetail.state === "published" && previewDetail.output_version_id ? (
+                        <>
+                        <button type="button" className="rounded-md border bg-surface px-3 py-2 text-xs font-medium text-brand"
+                          onClick={() => handleExport(previewDetail.output_version_id!, "xlsx")}>Download Excel</button>
                         <button
                           type="button"
                           onClick={() => handleExport(previewDetail.output_version_id!, "csv")}
@@ -1409,6 +1421,7 @@ function DatasetWorkspaceInner() {
                           <Download className="h-3.5 w-3.5" aria-hidden="true" />
                           Download cleaned CSV
                         </button>
+                        </>
                       ) : (
                         <button
                           type="button"
@@ -1683,6 +1696,10 @@ function DatasetWorkspaceInner() {
                                 title="Escapes formula-like text while keeping negative numbers numeric"
                               >
                                 Safe CSV
+                              </button>
+                              <button type="button" onClick={() => handleExport(v.id, "xlsx")}
+                                className="rounded border border-line-strong bg-brand-muted px-2 py-1 text-xs text-brand">
+                                Excel
                               </button>
                               <button
                                 type="button"

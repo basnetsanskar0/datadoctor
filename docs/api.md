@@ -36,7 +36,7 @@ Machine-readable contracts are generated into [contracts/openapi.json](../contra
 | `POST /api/v1/datasets` | Create dataset (`Idempotency-Key` supported) | `201` |
 | `GET /api/v1/datasets/{id}` | Dataset detail, versions, policies, pipelines, runs | `200` |
 | `DELETE /api/v1/datasets/{id}` | Hide immediately and enqueue artifact cleanup | `202` |
-| `POST /api/v1/datasets/{id}/uploads` | Stage raw CSV bytes and enqueue `ingest` run (disabled in `demo` mode) | `202` |
+| `POST /api/v1/datasets/{id}/uploads` | Stage CSV or XLSX bytes (optional 1-based `?sheet=2` for Excel) and enqueue `ingest` run (disabled in `demo` mode) | `202` |
 | `POST /api/v1/datasets/{id}/samples/{sample_name}` | Stage bundled sample (`orders`, `orders_feb`, `orders_drift`) and enqueue `ingest` run | `202` |
 | `GET /api/v1/datasets/{id}/versions` | Cursor-paged version history | `200` |
 | `GET /api/v1/datasets/{id}/compare?left=&right=` | Compare two versions by record ordinal (same source) or schema | `200` |
@@ -55,7 +55,7 @@ Machine-readable contracts are generated into [contracts/openapi.json](../contra
 | `POST /api/v1/versions/{id}/previews` | Enqueue `preview` run (blocks with `SCHEMA_DRIFT` on incompatible input) | `202` |
 | `GET /api/v1/previews/{id}` | Before/after summary, paged changes, digest, expiry | `200` |
 | `POST /api/v1/previews/{id}/apply` | Approve digest & expected head; enqueue `publish` run | `202` |
-| `POST /api/v1/versions/{id}/exports` | Enqueue `export` (`csv`, `parquet`, `report_json`; `standard` or `spreadsheet_safe`) | `202` |
+| `POST /api/v1/versions/{id}/exports` | Enqueue `export` (`csv`, `xlsx`, `parquet`, `report_json`; `standard` or `spreadsheet_safe`) | `202` |
 | `GET /api/v1/exports/{id}/download` | Authorized download stream | `200` |
 | `GET /api/v1/runs` | List workspace runs | `200` |
 | `GET /api/v1/runs/{id}` | Run state, ordered value-free events, error detail | `200` |

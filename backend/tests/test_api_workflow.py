@@ -368,3 +368,32 @@ def test_hosted_mode_safety_checks(tmp_path: Path) -> None:
             DATABASE_URL="postgresql+psycopg://u:p@localhost:5432/dd",
             SESSION_SECRET="short",
         ).validate_safety()
+
+
+def test_excel_import_export_and_sample_identity(tmp_path: Path) -> None:
+    from datadoctor.core.excel import XLSX_MIME, export_xlsx_bytes, ingest_xlsx_bytes
+    from datadoctor.core.ingest import ingest_csv_bytes
+
+    app, _ = _make_app(tmp_path)
+    client = TestClient(app)
+    base = "/api/v1/datasets"
+    name = {"name":"Monthly orders (sample)"}
+    sample = client.post(base,json=name).json()["id"]
+    client.post(f"{base}/{sample}/samples/orders")
+    _drain(app)
+    dataset = client.post(base,json=name).json()["id"]
+    source = ingest_csv_bytes((EXAMPLES/"orders.csv").read_bytes()).table
+    files = {"file":("ORDERS.XLSX", export_xlsx_bytes(source), XLSX_MIME)}
+    assert client.post(f"{base}/{dataset}/uploads?sheet=0",files=files).status_code == 422
+    r = client.post(f"{base}/{dataset}/uploads?sheet=1",files=files)
+    assert r.status_code == 202
+    _drain(app)
+    by_id = {d["id"]:d for d in client.get(base).json()["datasets"]}
+    assert by_id[sample]["is_sample"] and not by_id[dataset]["is_sample"]
+    version = by_id[dataset]["current_version_id"]
+    assert version and by_id[dataset]["current_version"]["row_count"] == 8
+    job = client.post(f"/api/v1/versions/{version}/exports",json={"format":"xlsx"}).json()
+    _drain(app)
+    download = client.get(f"/api/v1/exports/{job['export_id']}/download")
+    assert download.headers["content-type"] == XLSX_MIME
+    assert ingest_xlsx_bytes(download.content).table.iter_records() == source.iter_records()

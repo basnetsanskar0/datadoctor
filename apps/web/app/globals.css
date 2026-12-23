@@ -172,3 +172,47 @@
     scroll-behavior: auto !important;
   }
 }
+
+/* Workspace surfaces and accessible, theme-aware status colours */
+[data-theme="light"] {
+  --bg-canvas: #f4f7f6; --bg-sidebar: #fff; --bg-elevated: #eaf1ef;
+  --text-primary: #142d2a; --text-secondary: #405956; --text-muted: #586c69;
+  --accent: #096553; --accent-strong: #064e41; --accent-muted: #dff4ec;
+  --border-subtle: #dfe8e5; --border-strong: #bdceca;
+}
+[data-theme="light"] .text-amber-400 {color:#935515}
+[data-theme="light"] .text-emerald-400 {color:#087657}
+[data-theme="light"] .text-rose-400 {color:#b02c4b}
+[data-theme="light"] .text-sky-400 {color:#175e94}
+.dd-panel, .metric {
+  border-radius: 20px;
+  box-shadow: 0 3px 12px #173d3210;
+}
+.metric {padding:clamp(15px,1.65vw,26px); overflow-wrap:anywhere; background:var(--bg-surface); border:1px solid var(--border-subtle)}
+.metric p {color:var(--text-secondary);line-height:1.5}
+.metric-0 {color:#f5fffb; background:radial-gradient(ellipse at 100% 120%,#288875,transparent 68%),#103f38}
+.metric-0 p {color:#d0eee5}
+.metric-0 svg {color:#a1f5d7}
+[data-theme="light"] .metric-1 {background:#dff4eb}
+[data-theme="light"] .metric-2 {background:#e5eefb}
+[data-theme="light"] .metric-3 {background:#fff0da}
+#import-file {scroll-margin-top:6rem}
+#import-file [role="button"] {border-radius:16px; padding-block:2rem; background:var(--bg-canvas)}
+#import-file [role="button"]:hover {background:var(--accent-muted)}
+main button.rounded-md, main a.rounded-md {border-radius:12px}
+main table td {padding-block:14px}
+main table thead {background:var(--bg-canvas)}
+main .text-xs {font-size:.8125rem;line-height:1.35rem}
+main .text-\[11px\] {font-size:.75rem;line-height:1.15rem}
+main :is(input,select,textarea) {border-radius:10px}
+:focus-visible {outline:3px solid var(--accent);outline-offset:3px}
+@media (max-width:640px) {
+  .metric {padding:14px}
+  .metric svg {display:none}
+  .metric .text-3xl {font-size:1.5rem}
+  main .dd-panel {min-width:0}
+}
+nav[aria-label="Dataset sections"] {padding:5px;gap:4px;border-radius:16px;background:var(--bg-surface);border:1px solid var(--border-subtle)}
+nav[aria-label="Dataset sections"] button {border:0;border-radius:11px}
+nav[aria-label="Dataset sections"] [aria-current] {background:var(--accent-muted);color:var(--accent)}
+[data-theme="light"] .text-amber-300 {color:#8a5015}

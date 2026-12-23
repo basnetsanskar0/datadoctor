@@ -82,7 +82,7 @@ class ApplyPreviewRequest(BaseModel):
 class CreateExportRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    format: Literal["csv", "parquet", "report_json"]
+    format: Literal["csv", "xlsx", "parquet", "report_json"]
     mode: Literal["standard", "spreadsheet_safe"] = "standard"
 
 

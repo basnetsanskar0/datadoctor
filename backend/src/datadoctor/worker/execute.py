@@ -31,6 +31,7 @@ from datadoctor.adapters.storage import StorageAdapter, artifact_key
 from datadoctor.config import Settings
 from datadoctor.core.canonical import sha256_canonical
 from datadoctor.core.drift import compare_schema
+from datadoctor.core.excel import XLSX_MIME, export_xlsx_bytes, ingest_xlsx_bytes
 from datadoctor.core.ingest import IngestError, IngestLimits, Table, ingest_csv_bytes
 from datadoctor.core.policy import Policy
 from datadoctor.core.profile import profile_table
@@ -184,7 +185,11 @@ def _handle_ingest(
         max_field_bytes=settings.max_field_bytes,
     )
     try:
-        ingested = ingest_csv_bytes(raw, limits=limits)
+        if staged.kind == "original_xlsx":
+            sheet = int(staged.object_key.rsplit("-", 1)[1].split(".")[0])
+            ingested = ingest_xlsx_bytes(raw, limits, sheet)
+        else:
+            ingested = ingest_csv_bytes(raw, limits=limits)
     except IngestError as exc:
         raise TerminalJobError(exc.code, exc.message) from exc
 
@@ -233,6 +238,7 @@ def _handle_ingest(
         schema_json={
             "columns": ingested.table.columns,
             "encoding": ingested.encoding,
+            **({"worksheet": sheet} if staged.kind == "original_xlsx" else {}),
             "delimiter": ingested.delimiter,
             "sha256": ingested.sha256,
         },
@@ -566,6 +572,13 @@ def _handle_export(
         data = export_csv_bytes(table, mode=mode)
         filename = f"version-v{version.sequence}-{mode}.csv"
         content_type = "text/csv; charset=utf-8"
+    elif job.format == "xlsx":
+        try:
+            data = export_xlsx_bytes(table)
+        except IngestError as exc:
+            raise TerminalJobError(exc.code, exc.message) from exc
+        filename = f"version-v{version.sequence}.xlsx"
+        content_type = XLSX_MIME
     elif job.format == "parquet":
         data = export_parquet_bytes(table)
         filename = f"version-v{version.sequence}.parquet"

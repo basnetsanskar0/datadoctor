@@ -67,10 +67,10 @@ export const api = {
   deleteDataset: (id: string) =>
     request<{ run_id: string }>(`/api/v1/datasets/${id}`, { method: "DELETE" }),
 
-  uploadCsv: (datasetId: string, file: File) => {
+  uploadCsv: (datasetId: string, file: File, sheet = 1) => {
     const fd = new FormData();
     fd.append("file", file);
-    return request<{ run_id: string; state: string }>(`/api/v1/datasets/${datasetId}/uploads`, {
+    return request<{ run_id: string; state: string }>(`/api/v1/datasets/${datasetId}/uploads?sheet=${sheet}`, {
       method: "POST",
       body: fd,
     });
@@ -78,11 +78,12 @@ export const api = {
   uploadCsvWithProgress: (
     datasetId: string,
     file: File,
-    onProgress?: (pct: number) => void
+    onProgress?: (pct: number) => void,
+    sheet = 1
   ): Promise<{ run_id: string; state: string }> =>
     new Promise((resolve, reject) => {
       const xhr = new XMLHttpRequest();
-      xhr.open("POST", `/api/v1/datasets/${datasetId}/uploads`, true);
+      xhr.open("POST", `/api/v1/datasets/${datasetId}/uploads?sheet=${sheet}`, true);
       xhr.withCredentials = true;
       xhr.upload.onprogress = (ev) => {
         if (ev.lengthComputable && onProgress) {
@@ -109,7 +110,7 @@ export const api = {
           reject(new ApiError(xhr.status, "HTTP_ERROR", xhr.statusText || `HTTP ${xhr.status}`));
         }
       };
-      xhr.onerror = () => reject(new ApiError(0, "NETWORK_ERROR", "Network error while uploading CSV."));
+      xhr.onerror = () => reject(new ApiError(0, "NETWORK_ERROR", "Network error while uploading file."));
       const fd = new FormData();
       fd.append("file", file);
       xhr.send(fd);
@@ -217,7 +218,7 @@ export const api = {
       }
     ),
 
-  createExport: (versionId: string, format: "csv" | "parquet" | "report_json", mode: "standard" | "spreadsheet_safe" = "standard") =>
+  createExport: (versionId: string, format: "csv" | "xlsx" | "parquet" | "report_json", mode: "standard" | "spreadsheet_safe" = "standard") =>
     request<{ export_id: string; run_id: string }>(`/api/v1/versions/${versionId}/exports`, {
       method: "POST",
       body: JSON.stringify({ format, mode }),
