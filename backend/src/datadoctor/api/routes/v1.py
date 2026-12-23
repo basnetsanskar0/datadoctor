@@ -54,7 +54,9 @@ from datadoctor.api.schemas import (
     UpdateFindingRequest,
 )
 from datadoctor.config import Settings
+from datadoctor.core.canonical import sha256_bytes
 from datadoctor.core.drift import compare_schema
+from datadoctor.core.excel import XLSX_MIME
 from datadoctor.core.ingest import Table
 from datadoctor.core.policy import Policy
 from datadoctor.core.recipes import (
@@ -330,6 +332,7 @@ def get_sample_policy(settings: Settings = Depends(get_settings)) -> dict[str, A
 
 @router.get("/datasets")
 def list_datasets(
+    settings: Settings = Depends(get_settings),
     session: Session = Depends(get_db),
     ctx: AuthContext = Depends(require_auth),
 ) -> dict[str, Any]:
@@ -338,6 +341,19 @@ def list_datasets(
         .where(Dataset.workspace_id == ctx.workspace_id, Dataset.deletion_state == "active")
         .order_by(Dataset.updated_at.desc())
     ).all()
+    # Recognize legacy sample launches even after publishing a cleaned version.
+    sample_path = settings.resolved_examples_dir() / "orders.csv"
+    fixture = sample_path.read_bytes().replace(b"\r\n", b"\n") if sample_path.is_file() else b""
+    hashes = [sha256_bytes(fixture), sha256_bytes(fixture.replace(b"\n", b"\r\n"))]
+    sample_ids = set(session.scalars(
+        select(DatasetVersion.dataset_id).join(Dataset, Dataset.id == DatasetVersion.dataset_id)
+        .join(Artifact, Artifact.id == DatasetVersion.original_artifact_id).where(
+            Artifact.sha256.in_(hashes),
+            Dataset.workspace_id == ctx.workspace_id, Dataset.deletion_state == "active",
+            Dataset.name == "Monthly orders (sample)", DatasetVersion.sequence == 1,
+            DatasetVersion.source_filename == "orders.csv",
+        )
+    ))
     items: list[dict[str, Any]] = []
     for ds in datasets:
         cur_ver = None
@@ -360,6 +376,7 @@ def list_datasets(
                 "name": ds.name,
                 "current_version_id": ds.current_version_id,
                 "version_count": int(ver_count or 0),
+                "is_sample": ds.id in sample_ids,
                 "current_version": _serialize_version(cur_ver, current_version_id=ds.current_version_id)
                 if cur_ver
                 else None,
@@ -519,6 +536,7 @@ def _stage_and_enqueue_ingest(
     ds: Dataset,
     raw: bytes,
     filename: str | None,
+    sheet: int = 1,
 ) -> Run:
     if len(raw) > settings.max_upload_bytes:
         raise ServiceError(
@@ -527,17 +545,18 @@ def _stage_and_enqueue_ingest(
             f"Upload size {len(raw)} bytes exceeds limit of {settings.max_upload_bytes} bytes.",
         )
     art_id = new_uuid()
-    key = artifact_key(ctx.workspace_id, ds.id, art_id, "original.csv")
+    excel = bool(filename and filename.lower().endswith(".xlsx"))
+    key = artifact_key(ctx.workspace_id, ds.id, art_id, f"original-{sheet}.xlsx" if excel else "original.csv")
     stored = storage.put(key, raw)
     art = Artifact(
         id=art_id,
         workspace_id=ctx.workspace_id,
         dataset_id=ds.id,
-        kind="original_csv",
+        kind="original_xlsx" if excel else "original_csv",
         object_key=stored.key,
         sha256=stored.sha256,
         size_bytes=stored.size_bytes,
-        content_type="text/csv; charset=utf-8",
+        content_type=XLSX_MIME if excel else "text/csv; charset=utf-8",
         original_filename=Path(filename).name[:255] if filename else None,
         format_version=1,
         expires_at=utcnow() + dt.timedelta(hours=24),
@@ -559,6 +578,7 @@ def _stage_and_enqueue_ingest(
 async def upload_csv(
     dataset_id: str,
     file: UploadFile = File(...),
+    sheet: int = Query(1, ge=1, le=2000),
     session: Session = Depends(get_db),
     storage: StorageAdapter = Depends(get_storage),
     settings: Settings = Depends(get_settings),
@@ -578,7 +598,7 @@ async def upload_csv(
             "UPLOAD_TOO_LARGE",
             f"Upload exceeds limit of {settings.max_upload_bytes} bytes.",
         )
-    run = _stage_and_enqueue_ingest(session, storage, settings, ctx, ds, raw, file.filename)
+    run = _stage_and_enqueue_ingest(session, storage, settings, ctx, ds, raw, file.filename, sheet)
     return {"run_id": run.id, "state": run.state}
 
 

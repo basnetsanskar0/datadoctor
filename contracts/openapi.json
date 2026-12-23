@@ -3,7 +3,7 @@
   "info": {
     "title": "DataDoctor API",
     "description": "Data quality diagnostics, previewed cleaning, and DataFlow pipelines.",
-    "version": "0.2.0"
+    "version": "0.3.0"
   },
   "paths": {
     "/healthz": {
@@ -352,6 +352,18 @@
             "schema": {
               "type": "string",
               "title": "Dataset Id"
+            }
+          },
+          {
+            "name": "sheet",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 2000,
+              "minimum": 1,
+              "default": 1,
+              "title": "Sheet"
             }
           }
         ],
@@ -1920,6 +1932,7 @@
             "type": "string",
             "enum": [
               "csv",
+              "xlsx",
               "parquet",
               "report_json"
             ],

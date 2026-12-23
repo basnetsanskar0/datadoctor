@@ -10,12 +10,12 @@ const mono = JetBrains_Mono({ subsets: ["latin"], variable: "--font-mono" });
 export const metadata: Metadata = {
   title: "DataDoctor — Data quality diagnostics & DataFlow pipelines",
   description:
-    "Diagnose tabular CSV data, review exact before/after fixes, approve immutable versions, and replay trusted recipes with drift protection.",
+    "Diagnose CSV and Excel data, review exact before/after fixes, approve immutable versions, and replay trusted recipes with drift protection.",
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en" data-theme="dark" className={`${inter.variable} ${mono.variable}`}>
+    <html lang="en" data-theme="light" className={`${inter.variable} ${mono.variable}`}>
       <body className="font-sans">
         <Providers>
           <AppShell>{children}</AppShell>

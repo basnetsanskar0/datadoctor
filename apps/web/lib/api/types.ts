@@ -27,6 +27,7 @@ export interface DatasetVersionSummary {
   row_count: number;
   schema: {
     columns: string[];
+    worksheet?: number;
     encoding?: string;
     delimiter?: string;
     sha256?: string;
@@ -48,6 +49,7 @@ export interface ScanBrief {
 }
 
 export interface DatasetListItem {
+  is_sample?: boolean;
   id: string;
   name: string;
   current_version_id: string | null;

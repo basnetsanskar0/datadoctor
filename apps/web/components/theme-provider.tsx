@@ -19,7 +19,7 @@ const ThemeContext = createContext<ThemeContextValue>({
 const STORAGE_KEY = "datadoctor-theme";
 
 export function ThemeProvider({ children }: { children: ReactNode }) {
-  const [theme, setThemeState] = useState<ThemeMode>("dark");
+  const [theme, setThemeState] = useState<ThemeMode>("light");
 
   useEffect(() => {
     try {
@@ -32,7 +32,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     } catch {
       // ignore storage failures
     }
-    document.documentElement.setAttribute("data-theme", "dark");
+    document.documentElement.setAttribute("data-theme", "light");
   }, []);
 
   function setTheme(next: ThemeMode) {

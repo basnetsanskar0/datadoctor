@@ -22,7 +22,7 @@ interface UploadDropzoneProps {
 
 const EVENT_LABELS: Record<string, string> = {
   RUN_QUEUED: "Staged raw bytes and queued ingest job",
-  RUN_CLAIMED: "Worker parsing UTF-8 CSV and validating schema",
+  RUN_CLAIMED: "Checking rows and column names",
   INGEST_COMMITTED: "Parquet snapshot and column profile committed",
 };
 
@@ -30,6 +30,7 @@ export function UploadDropzone({ session, onSuccess }: UploadDropzoneProps) {
   const inputRef = useRef<HTMLInputElement | null>(null);
   const [dragging, setDragging] = useState(false);
   const [file, setFile] = useState<File | null>(null);
+  const [sheet, setSheet] = useState(1);
   const [name, setName] = useState("");
   const [validationError, setValidationError] = useState<string | null>(null);
   const [uploadPct, setUploadPct] = useState<number | null>(null);
@@ -43,6 +44,7 @@ export function UploadDropzone({ session, onSuccess }: UploadDropzoneProps) {
   const maxCols = session?.limits.max_columns || 100;
 
   function pickFile(candidate: File | null) {
+    setSheet(1);
     setValidationError(null);
     setActiveRun(null);
     setRunEvents([]);
@@ -51,13 +53,13 @@ export function UploadDropzone({ session, onSuccess }: UploadDropzoneProps) {
       setFile(null);
       return;
     }
-    if (!candidate.name.toLowerCase().endsWith(".csv") && candidate.type !== "text/csv") {
-      setValidationError("Only UTF-8 comma-separated (.csv) files are supported.");
+    if (!/\.(csv|xlsx)$/i.test(candidate.name) && candidate.type !== "text/csv") {
+      setValidationError("Choose a UTF-8 CSV or an Excel workbook (.xlsx).");
       setFile(null);
       return;
     }
     if (candidate.size === 0) {
-      setValidationError("This file is 0 bytes. Choose a CSV file with at least a header row.");
+      setValidationError("This file is 0 bytes. Choose a file with at least a header row.");
       setFile(null);
       return;
     }
@@ -69,8 +71,8 @@ export function UploadDropzone({ session, onSuccess }: UploadDropzoneProps) {
       return;
     }
     setFile(candidate);
-    if (!name.trim()) {
-      setName(candidate.name.replace(/\.csv$/i, ""));
+    if (!name.trim() || name === file?.name.replace(/\.(csv|xlsx)$/i, "")) {
+      setName(candidate.name.replace(/\.(csv|xlsx)$/i, ""));
     }
   }
 
@@ -85,9 +87,9 @@ export function UploadDropzone({ session, onSuccess }: UploadDropzoneProps) {
     setActiveRun(null);
 
     try {
-      const dsName = name.trim() || file.name.replace(/\.csv$/i, "") || "Untitled dataset";
+      const dsName = name.trim() || file.name.replace(/\.(csv|xlsx)$/i, "") || "Untitled dataset";
       const ds = await api.createDataset(dsName);
-      const { run_id } = await api.uploadCsvWithProgress(ds.id, file, (pct) => setUploadPct(pct));
+      const { run_id } = await api.uploadCsvWithProgress(ds.id, file, (pct) => setUploadPct(pct), sheet);
 
       // Poll real backend run state and real run_events
       const start = Date.now();
@@ -144,7 +146,7 @@ export function UploadDropzone({ session, onSuccess }: UploadDropzoneProps) {
             inputRef.current?.click();
           }
         }}
-        aria-label="Upload UTF-8 CSV file"
+        aria-label="Upload CSV or Excel file"
         className={`group relative flex flex-col items-center justify-center rounded-lg border border-dashed px-4 py-6 text-center transition-all duration-150 ${
           disabled
             ? "cursor-not-allowed border-line bg-subtle opacity-60"
@@ -156,7 +158,7 @@ export function UploadDropzone({ session, onSuccess }: UploadDropzoneProps) {
         <input
           ref={inputRef}
           type="file"
-          accept=".csv,text/csv"
+          accept=".csv,.xlsx,text/csv"
           disabled={disabled || busy}
           onChange={(e) => pickFile(e.target.files?.[0] || null)}
           className="hidden"
@@ -174,11 +176,11 @@ export function UploadDropzone({ session, onSuccess }: UploadDropzoneProps) {
           {disabled
             ? "Arbitrary uploads are disabled in sample mode"
             : dragging
-            ? "Drop CSV file to stage"
-            : "Drop a UTF-8 CSV here, or click to browse"}
+            ? "Drop to select this file"
+            : "Drop a CSV or Excel file here, or browse"}
         </p>
         <p className="mt-1 text-[11px] text-ink-muted tabular-nums">
-          CSV (RFC 4180) · Max {formatBytes(maxBytes)} · {maxRows.toLocaleString()} rows · {maxCols}{" "}
+          Max {formatBytes(maxBytes)} · {maxRows.toLocaleString()} rows · {maxCols}{" "}
           cols
         </p>
       </div>
@@ -220,11 +222,20 @@ export function UploadDropzone({ session, onSuccess }: UploadDropzoneProps) {
             />
           </label>
 
+          {/\.xlsx$/i.test(file.name) && (
+            <label className="block text-xs text-ink-secondary">
+              Worksheet number (from left, including hidden sheets)
+              <input type="number" min={1} max={2000} required disabled={busy}
+                className="my-2 block w-full rounded-md border bg-canvas p-2"
+                value={sheet || ""} onChange={e => setSheet(Number(e.target.value))} />
+              Use row 1 for headers. Paste formulas as values before importing.
+            </label>
+          )}
           {/* Real byte upload progress */}
           {uploadPct !== null && (
             <div className="space-y-1">
               <div className="flex items-center justify-between text-[11px] text-ink-secondary tabular-nums">
-                <span>Uploading bytes to private staging</span>
+                <span>Uploading file</span>
                 <span className="font-mono">{uploadPct}%</span>
               </div>
               <div className="h-1.5 w-full overflow-hidden rounded-full bg-canvas">
@@ -259,7 +270,7 @@ export function UploadDropzone({ session, onSuccess }: UploadDropzoneProps) {
           <div className="flex items-center justify-between pt-1">
             <span className="inline-flex items-center gap-1 text-[11px] text-ink-muted">
               <ShieldCheck className="h-3.5 w-3.5 text-brand" aria-hidden="true" />
-              Preserves raw strings &amp; leading zeros
+              Text IDs keep leading zeros
             </span>
             <button
               type="submit"
@@ -271,7 +282,7 @@ export function UploadDropzone({ session, onSuccess }: UploadDropzoneProps) {
               ) : (
                 <Upload className="h-3.5 w-3.5" aria-hidden="true" />
               )}
-              {busy ? "Ingesting..." : "Ingest & inspect"}
+              {busy ? "Importing..." : "Import & inspect"}
             </button>
           </div>
         </div>

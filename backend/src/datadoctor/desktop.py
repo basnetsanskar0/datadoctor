@@ -132,6 +132,11 @@ def main(argv: list[str] | None = None) -> None:
         sys.exit(1)
 
     if args.smoke_test:
+        from datadoctor.core.excel import export_xlsx_bytes, ingest_xlsx_bytes
+        from datadoctor.core.ingest import ingest_csv_bytes
+
+        fixture = ingest_csv_bytes((examples_dir / "orders.csv").read_bytes()).table
+        assert ingest_xlsx_bytes(export_xlsx_bytes(fixture)).table.iter_records() == fixture.iter_records()
         for path in ("/healthz", "/api/v1/session", "/", "/dataset/", "/runs/", "/run/", "/version/"):
             with urllib.request.urlopen(f"{url}{path}", timeout=5.0) as resp:
                 assert resp.status == 200, f"{path} returned {resp.status}"

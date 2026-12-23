@@ -95,8 +95,10 @@ function ShellInner({ children }: { children: ReactNode }) {
     : null;
   const activeTab = searchParams.get("tab");
 
-  const datasets = listData?.datasets || [];
-  const activeDataset = datasets.find((d) => d.id === activeDatasetId);
+  const all = listData?.datasets || [];
+  const datasets = all.filter(d => !d.is_sample);
+  const samples = all.filter(d => d.is_sample);
+  const activeDataset = all.find((d) => d.id === activeDatasetId);
 
   const workspaceLabel =
     session?.mode === "public"
@@ -116,11 +118,11 @@ function ShellInner({ children }: { children: ReactNode }) {
     if (activeTab) {
       const tabNames: Record<string, string> = {
         overview: "Diagnostics",
-        import: "Explorer & Policy",
-        issues: "Issue Reports",
-        review: "Fix Review",
+        import: "Data & rules",
+        issues: "Issues",
+        review: "Review",
         dataflow: "DataFlow",
-        versions: "Versions",
+        versions: "Versions & export",
         runs: "Runs",
       };
       breadcrumbs.push({ label: tabNames[activeTab] || activeTab });
@@ -134,12 +136,12 @@ function ShellInner({ children }: { children: ReactNode }) {
     }
     breadcrumbs.push({ label: "Version Lineage" });
   } else if (pathname.startsWith("/runs")) {
-    breadcrumbs.push({ label: "Analysis History" });
+    breadcrumbs.push({ label: "Run history" });
   } else if (pathname.startsWith("/run")) {
-    breadcrumbs.push({ label: "Analysis History", href: "/runs" });
+    breadcrumbs.push({ label: "Run history", href: "/runs" });
     breadcrumbs.push({ label: "Run Detail" });
   } else {
-    breadcrumbs.push({ label: "Command Center" });
+    breadcrumbs.push({ label: "Overview" });
   }
 
   const sidebarContent = (isMobile = false) => {
@@ -152,7 +154,7 @@ function ShellInner({ children }: { children: ReactNode }) {
             href="/"
             onClick={() => setMobileOpen(false)}
             className="focus:outline-none"
-            title="DataDoctor Command Center"
+            title="DataDoctor Overview"
           >
             <DataDoctorLogo size={24} compact={compact} />
           </Link>
@@ -193,13 +195,13 @@ function ShellInner({ children }: { children: ReactNode }) {
             {[
               {
                 href: "/",
-                label: "Command Center",
+                label: "Overview",
                 icon: LayoutDashboard,
                 active: pathname === "/",
               },
               {
                 href: "/runs",
-                label: "Analysis History",
+                label: "Run history",
                 icon: Activity,
                 active: pathname.startsWith("/run"),
               },
@@ -235,12 +237,16 @@ function ShellInner({ children }: { children: ReactNode }) {
             })}
           </nav>
 
+          <Link href="/?action=upload" onClick={() => setMobileOpen(false)}
+            aria-label="Import dataset" className="mx-1 flex items-center justify-center gap-2 rounded-xl bg-brand p-3 text-sm font-semibold text-brand-ink">
+            <Plus size={17} />{!compact && "Import dataset"}
+          </Link>
           {/* Active datasets list */}
           <div className="space-y-1">
             {!compact ? (
               <div className="flex items-center justify-between px-2.5 pb-1">
                 <span className="text-[10px] font-semibold uppercase tracking-wider text-ink-muted">
-                  Datasets ({datasets.length})
+                  Your datasets ({datasets.length})
                 </span>
                 <Link
                   href="/?action=upload"
@@ -310,6 +316,20 @@ function ShellInner({ children }: { children: ReactNode }) {
               )}
             </div>
           </div>
+          {!compact && (
+            <div className="border-t px-2 pt-4 text-xs">
+              <Link href="/?action=sample" onClick={() => setMobileOpen(false)} className="flex items-center gap-2 rounded-lg bg-brand-muted p-3 font-semibold text-brand">
+                <Database size={15}/> Sample orders
+              </Link>
+              {samples.length > 1 && <details className="mt-3">
+                <summary className="cursor-pointer">Saved sample copies ({samples.length})</summary>
+                {samples.map(d => <Link key={d.id} href={`/dataset?id=${d.id}`} onClick={() => setMobileOpen(false)}
+                  className="block rounded-lg p-2 hover:bg-elevated">
+                  {new Date(d.updated_at).toLocaleDateString()} · {d.id.slice(0,6)} · {d.version_count} versions
+                </Link>)}
+              </details>}
+            </div>
+          )}
         </div>
 
         {/* Footer metadata */}
@@ -320,10 +340,10 @@ function ShellInner({ children }: { children: ReactNode }) {
                 <Lock className="h-3 w-3 shrink-0 text-brand" aria-hidden="true" />
                 <span className="truncate">{workspaceLabel}</span>
               </span>
-              <span className="font-mono tabular-nums">v{session?.engine_version || "0.1.0"}</span>
+              <span className="font-mono tabular-nums">v{session?.engine_version || "0.3.0"}</span>
             </div>
           ) : (
-            <div className="flex justify-center" title={`${workspaceLabel} · Engine v${session?.engine_version || "0.1.0"}`}>
+            <div className="flex justify-center" title={`${workspaceLabel} · Engine v${session?.engine_version || "0.3.0"}`}>
               <Lock className="h-3.5 w-3.5 text-brand" />
             </div>
           )}
@@ -428,9 +448,9 @@ function ShellInner({ children }: { children: ReactNode }) {
 
           <footer className="border-t border-line px-4 py-2.5 text-[11px] text-ink-muted sm:px-6">
             <div className="mx-auto flex max-w-[1380px] flex-wrap items-center justify-between gap-2">
-              <span>Uploads stay immutable · Previews publish only on explicit digest approval</span>
+              <span>Original files stay intact. Review changes before publishing.</span>
               <span className="font-mono tabular-nums">
-                {workspaceLabel} · Engine v{session?.engine_version || "0.1.0"}
+                {workspaceLabel} · Engine v{session?.engine_version || "0.3.0"}
               </span>
             </div>
           </footer>

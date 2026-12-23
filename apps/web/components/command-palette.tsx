@@ -53,7 +53,7 @@ export function CommandPalette({
       {
         id: "nav-home",
         section: "Navigation",
-        label: "Command Center (Overview)",
+        label: "Dataset overview",
         hint: "/",
         icon: LayoutDashboard,
         onSelect: () => router.push("/"),
@@ -69,7 +69,7 @@ export function CommandPalette({
       {
         id: "act-upload",
         section: "Actions",
-        label: "Upload a CSV dataset",
+        label: "Import CSV or Excel",
         hint: "Dropzone",
         icon: Upload,
         onSelect: () => router.push("/?action=upload"),
@@ -77,7 +77,7 @@ export function CommandPalette({
       {
         id: "act-sample",
         section: "Actions",
-        label: "Load synthetic sample orders",
+        label: "Open sample orders",
         hint: "orders.csv",
         icon: Play,
         onSelect: () => router.push("/?action=sample"),
@@ -103,7 +103,7 @@ export function CommandPalette({
     const dsItems: CommandItem[] = (listData?.datasets || []).map((ds) => ({
       id: `ds-${ds.id}`,
       section: "Datasets",
-      label: ds.name,
+      label: ds.is_sample ? `Sample orders · ${ds.id.slice(0, 6)}` : ds.name,
       hint: ds.latest_scan?.score != null ? `Score ${ds.latest_scan.score.toFixed(1)}` : "Not scanned",
       icon: Database,
       onSelect: () => router.push(`/dataset?id=${ds.id}`),

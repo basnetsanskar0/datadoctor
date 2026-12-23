@@ -1,17 +1,17 @@
 "use client";
 
-import { Suspense, useEffect, useMemo, useState } from "react";
+import { Suspense, useRef, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  Activity,
+
   AlertTriangle,
   ArrowRight,
   ArrowUpDown,
   CheckCircle2,
   Database,
-  FileSpreadsheet,
+  FileSpreadsheet, Plus, Layers, CircleGauge, ClipboardList,
   Loader2,
   Play,
   Search,
@@ -22,7 +22,7 @@ import {
 import { api, waitForRun } from "@/lib/api/client";
 import { formatDateTime, formatScore } from "@/lib/formatting/format";
 import { StatusBadge } from "@/components/status-badge";
-import { EmptyState, Panel, Skeleton } from "@/components/ui/primitives";
+import { Panel, Skeleton } from "@/components/ui/primitives";
 import { UploadDropzone } from "@/components/upload/upload-dropzone";
 import { useToast } from "@/components/toast-provider";
 
@@ -34,6 +34,9 @@ function HomeInner() {
   const qc = useQueryClient();
   const { notify } = useToast();
 
+  const opening = useRef(false);
+  const [showCopies, setShowCopies] = useState(false);
+  const [filter, setFilter] = useState("all");
   const [sampleBusy, setSampleBusy] = useState(false);
   const [search, setSearch] = useState("");
   const [sortBy, setSortBy] = useState<SortKey>("updated");
@@ -50,9 +53,15 @@ function HomeInner() {
   });
 
   async function handleTrySample() {
-    if (sampleBusy) return;
+    if (opening.current) return;
+    opening.current = true;
     setSampleBusy(true);
     try {
+      const existing = (await api.listDatasets()).datasets.find(d => d.is_sample);
+      if (existing) {
+        router.push(`/dataset?id=${existing.id}&tab=${existing.latest_scan ? "overview" : "import"}`);
+        return;
+      }
       const ds = await api.createDataset("Monthly orders (sample)");
       const { run_id } = await api.ingestSample(ds.id, "orders");
       const run = await waitForRun(run_id);
@@ -65,6 +74,7 @@ function HomeInner() {
       router.push(`/dataset?id=${ds.id}&tab=import`);
     } catch (err) {
       notify("error", "Sample ingest failed", err instanceof Error ? err.message : undefined);
+      opening.current = false;
       setSampleBusy(false);
     }
   }
@@ -92,7 +102,18 @@ function HomeInner() {
     }
   }
 
-  const datasets = listData?.datasets || [];
+  useEffect(() => {
+    if (searchParams.get("action") === "upload") {
+      document.getElementById("import-file")?.focus();
+      document.getElementById("import-file")?.scrollIntoView({ block: "center" });
+      router.replace("/", { scroll: false });
+    }
+  }, [searchParams, router]);
+
+  const all = listData?.datasets || [];
+  const samples = all.filter(d => d.is_sample);
+  const datasets = all.filter(d => !d.is_sample);
+  const directory = showCopies ? samples : datasets;
   const runs = runsData?.runs || [];
 
   // Real aggregate metrics (never fabricated)
@@ -131,13 +152,13 @@ function HomeInner() {
       cta: string;
     }[] = [];
 
-    const recentBlocked = runs.find((r) => r.state === "blocked");
+    const recentBlocked = runs.find(r => r.state === "blocked" && datasets.some(d => d.id === r.dataset_id));
     if (recentBlocked) {
       const ds = datasets.find((d) => d.id === recentBlocked.dataset_id);
       recs.push({
         id: `blocked-${recentBlocked.id}`,
         severity: "error",
-        title: `Schema drift blocked ${ds ? ds.name : "a recent run"}`,
+        title: `Check the blocked run for ${ds ? ds.name : "a recent run"}`,
         detail: recentBlocked.error_message || "Incoming columns did not match the pinned contract.",
         href: `/run?id=${recentBlocked.id}`,
         cta: "Inspect diff",
@@ -150,8 +171,8 @@ function HomeInner() {
         recs.push({
           id: `unscanned-${ds.id}`,
           severity: "info",
-          title: `Confirm policy & run scan on ${ds.name}`,
-          detail: `${ds.current_version.row_count.toLocaleString()} rows ingested (v${ds.current_version.sequence}) awaiting rule confirmation.`,
+          title: `Choose rules for ${ds.name}`,
+          detail: `${ds.current_version.row_count.toLocaleString()} rows (v${ds.current_version.sequence}) ready to check.`,
           href: `/dataset?id=${ds.id}&tab=import`,
           cta: "Configure rules",
         });
@@ -172,9 +193,10 @@ function HomeInner() {
 
   const filteredDatasets = useMemo(() => {
     const q = search.trim().toLowerCase();
-    const list = q
-      ? datasets.filter((d) => d.name.toLowerCase().includes(q))
-      : [...datasets];
+    const list = directory.filter(d =>
+      (!q || [d.name, d.current_version?.source_filename, d.id].some(value => value?.toLowerCase().includes(q))) &&
+      (filter === "all" || (filter === "review" ? d.latest_scan?.needs_review : !d.latest_scan))
+    );
     list.sort((a, b) => {
       let cmp = 0;
       if (sortBy === "name") cmp = a.name.localeCompare(b.name);
@@ -186,7 +208,7 @@ function HomeInner() {
       return sortAsc ? cmp : -cmp;
     });
     return list;
-  }, [datasets, search, sortBy, sortAsc]);
+  }, [directory, search, sortBy, sortAsc, filter]);
 
   function toggleSort(key: SortKey) {
     if (sortBy === key) setSortAsc((v) => !v);
@@ -198,137 +220,43 @@ function HomeInner() {
 
   return (
     <div className="space-y-6">
-      {/* Command center header */}
-      <div className="flex flex-wrap items-end justify-between gap-4">
-        <div className="space-y-1">
-          <div className="inline-flex items-center gap-1.5 font-mono text-[11px] uppercase tracking-wider text-brand">
-            <span className="h-1.5 w-1.5 rounded-full bg-brand" />
-            Data Health Command Center
-          </div>
-          <h1 className="text-2xl font-semibold tracking-[-0.03em] text-ink-primary">
-            Diagnose, verify, and replay clean data.
-          </h1>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={handleTrySample}
-            disabled={sampleBusy}
-            className="inline-flex items-center gap-2 rounded-md bg-brand px-3.5 py-2 text-xs font-semibold text-brand-ink transition-colors hover:bg-brand-strong disabled:opacity-50"
-          >
-            {sampleBusy ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-            ) : (
-              <Play className="h-3.5 w-3.5" aria-hidden="true" />
-            )}
-            Try sample orders
-          </button>
-          <Link
-            href="/runs"
-            className="inline-flex items-center gap-1.5 rounded-md border border-line-strong bg-surface px-3 py-2 text-xs font-medium text-ink-primary transition-colors hover:bg-elevated"
-          >
-            <Activity className="h-3.5 w-3.5 text-ink-secondary" aria-hidden="true" />
-            Analysis History
-          </Link>
-        </div>
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <h1 className="text-3xl font-semibold tracking-tight">Dataset overview</h1>
+        <button onClick={handleTrySample} disabled={sampleBusy} className="inline-flex items-center gap-2 rounded-full border bg-surface px-4 py-2 text-sm font-medium hover:text-brand">
+          {sampleBusy ? <Loader2 size={16} className="animate-spin"/> : <Play size={15}/>}
+          {samples.length ? "Resume sample" : "Try sample orders"}
+        </button>
       </div>
-
-      {/* Asymmetrical Command Health Strip */}
-      <div className="grid gap-4 lg:grid-cols-12">
-        {/* Left: Workspace Health Telemetry (5 cols) */}
-        <Panel className="lg:col-span-5 p-5 flex flex-col justify-between bg-tech-grid">
-          <div className="flex items-start justify-between gap-3">
-            <div>
-              <div className="text-[11px] font-medium uppercase tracking-wider text-ink-muted">
-                Mean Workspace Health
-              </div>
-              <div className="mt-1.5 flex items-baseline gap-2.5">
-                <span className="text-4xl font-semibold tracking-[-0.04em] tabular-nums text-ink-primary">
-                  {metrics.avgScore !== null ? metrics.avgScore.toFixed(1) : "—"}
-                </span>
-                <span className="font-mono text-xs text-ink-muted">
-                  {metrics.scannedCount > 0
-                    ? `across ${metrics.scannedCount} scanned`
-                    : "No scans yet"}
-                </span>
-              </div>
-            </div>
-            {metrics.avgScore !== null && (
-              <StatusBadge
-                status={metrics.openIssues > 0 ? "needs_review" : "clean"}
-                label={
-                  metrics.openIssues > 0
-                    ? `${metrics.openIssues} open issue${metrics.openIssues === 1 ? "" : "s"}`
-                    : "All healthy"
-                }
-              />
-            )}
-          </div>
-
-          <div className="mt-5 grid grid-cols-3 gap-2 border-t border-line pt-4">
-            <div>
-              <div className="text-[11px] text-ink-muted">Datasets</div>
-              <div className="mt-0.5 text-lg font-semibold tabular-nums text-ink-primary">
-                {datasets.length}
-              </div>
-            </div>
-            <div>
-              <div className="text-[11px] text-ink-muted">Tracked rows</div>
-              <div className="mt-0.5 text-lg font-semibold tabular-nums text-ink-primary">
-                {metrics.totalRows.toLocaleString()}
-              </div>
-            </div>
-            <div>
-              <div className="text-[11px] text-ink-muted">Drift blocks</div>
-              <div
-                className={`mt-0.5 text-lg font-semibold tabular-nums ${
-                  metrics.blockedRuns > 0 ? "text-amber-400" : "text-ink-primary"
-                }`}
-              >
-                {metrics.blockedRuns}
-              </div>
-            </div>
-          </div>
-
-          {datasets.length > 0 && (
-            <div className="mt-4 space-y-1.5">
-              <div className="flex h-1.5 w-full overflow-hidden rounded-full bg-elevated">
-                {metrics.healthyCount > 0 && (
-                  <div
-                    className="bg-emerald-400"
-                    style={{ width: `${(metrics.healthyCount / datasets.length) * 100}%` }}
-                  />
-                )}
-                {metrics.needsReviewCount > 0 && (
-                  <div
-                    className="bg-amber-400"
-                    style={{ width: `${(metrics.needsReviewCount / datasets.length) * 100}%` }}
-                  />
-                )}
-                {metrics.unscannedCount > 0 && (
-                  <div
-                    className="bg-ink-muted/40"
-                    style={{ width: `${(metrics.unscannedCount / datasets.length) * 100}%` }}
-                  />
-                )}
-              </div>
-              <div className="flex items-center justify-between text-[11px] text-ink-muted tabular-nums">
-                <span>{metrics.healthyCount} healthy</span>
-                <span>{metrics.needsReviewCount} needs review</span>
-                <span>{metrics.unscannedCount} unscanned</span>
-              </div>
-            </div>
-          )}
-        </Panel>
-
+      <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
+        {[
+          {label:"Average score",value:metrics.avgScore?.toFixed(1) ?? "—",hint:metrics.scannedCount ? `Across ${metrics.scannedCount} scored datasets` : "Run a scan to see a score",icon:CircleGauge},
+          {label:"Your datasets",value:datasets.length,hint:`${metrics.unscannedCount} awaiting a scan`,icon:Database},
+          {label:"Total rows",value:metrics.totalRows.toLocaleString(),hint:"Across current versions",icon:Layers},
+          {label:"Findings",value:metrics.openIssues,hint:`${metrics.needsReviewCount} datasets need review`,icon:ClipboardList},
+        ].map(({label,value,hint,icon:Icon},i) => (
+          <section key={label} className={`metric metric-${i}`}>
+            <div className="flex items-center justify-between gap-2 text-sm font-medium">{label}<Icon size={19}/></div>
+            <div className="my-2 text-3xl font-semibold tracking-tight tabular-nums">{loadingDatasets ? "…" : value}</div>
+            <p className="text-xs">{hint}</p>
+          </section>
+        ))}
+      </div>
+      <div className="grid gap-5 lg:grid-cols-12">
+        <section id="import-file" tabIndex={-1} className="lg:col-span-5 dd-panel rounded-xl border bg-surface p-5">
+          <h2 className="mb-4 flex items-center gap-2 font-semibold"><FileSpreadsheet size={19} className="text-brand"/>Import a dataset</h2>
+          <UploadDropzone session={session} onSuccess={async datasetId => {
+            await Promise.all(["datasets","runs"].map(key => qc.invalidateQueries({queryKey: [key]})));
+            router.push(`/dataset?id=${datasetId}&tab=import`);
+          }}/>
+        </section>
         {/* Right: Recommended Next Actions (7 cols) */}
         <Panel className="lg:col-span-7 p-5 flex flex-col justify-between">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
               <Sparkles className="h-4 w-4 text-brand" aria-hidden="true" />
-              <h2 className="text-sm font-semibold text-ink-primary">Recommended next actions</h2>
+              <h2 className="text-sm font-semibold text-ink-primary">Next steps</h2>
             </div>
-            <span className="font-mono text-[11px] text-ink-muted">Live diagnostics queue</span>
+
           </div>
 
           {loadingDatasets ? (
@@ -342,11 +270,11 @@ function HomeInner() {
                 <p className="text-xs font-medium text-ink-primary">
                   {datasets.length === 0
                     ? "Start your first diagnostic check"
-                    : "All scanned datasets look healthy"}
+                    : "No pending scan recommendations"}
                 </p>
                 <p className="text-xs text-ink-secondary">
                   {datasets.length === 0
-                    ? "Load the 8-row synthetic orders fixture to explore scoring, evidence, before/after diffs, and DataFlow replay."
+                    ? "Import a file, choose rules, then review the flagged rows. You can also practice on eight sample orders."
                     : "Upload the next monthly report to verify schema compatibility and replay saved recipes."}
                 </p>
               </div>
@@ -357,7 +285,7 @@ function HomeInner() {
                   disabled={sampleBusy}
                   className="ml-4 shrink-0 rounded-md border border-brand/40 bg-brand-muted px-3 py-1.5 text-xs font-medium text-brand hover:bg-brand/20"
                 >
-                  Run sample
+                  Open sample
                 </button>
               )}
             </div>
@@ -384,8 +312,8 @@ function HomeInner() {
                     <div className="flex min-w-0 items-start gap-2.5">
                       <Icon className={`mt-0.5 h-4 w-4 shrink-0 ${iconColor}`} aria-hidden="true" />
                       <div className="min-w-0">
-                        <p className="truncate text-xs font-medium text-ink-primary">{rec.title}</p>
-                        <p className="truncate text-[11px] text-ink-secondary">{rec.detail}</p>
+                        <p className="break-words text-sm font-medium text-ink-primary">{rec.title}</p>
+                        <p className="text-xs text-ink-secondary">{rec.detail}</p>
                       </div>
                     </div>
                     <Link
@@ -403,12 +331,15 @@ function HomeInner() {
         </Panel>
       </div>
 
-      {/* Main Split: Datasets Directory + Upload Dropzone */}
-      <div className="grid gap-6 lg:grid-cols-12">
-        {/* Left: Datasets table (7 cols) */}
-        <div className="lg:col-span-7 space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2 className="text-sm font-semibold text-ink-primary">Datasets</h2>
+      <div className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <h2 className="mr-auto text-lg font-semibold">{showCopies ? "Sample history" : "Your datasets"}</h2>
+            {samples.length > 0 && <button className="text-sm font-medium text-brand" onClick={() => {
+              setShowCopies(!showCopies); setFilter("all"); setSearch("");
+            }}>{showCopies ? "Back to datasets" : `Sample history (${samples.length})`}</button>}
+            <select aria-label="Filter by scan status" value={filter} onChange={e=>setFilter(e.target.value)} className="rounded-lg border bg-surface px-3 py-2 text-xs">
+              <option value="all">All statuses</option><option value="review">Needs review</option><option value="unscanned">Unscanned</option>
+            </select>
             <div className="relative w-full sm:w-56">
               <Search
                 className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-ink-muted"
@@ -418,7 +349,7 @@ function HomeInner() {
                 type="text"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                placeholder="Filter datasets..."
+                placeholder="Search names or files"
                 className="w-full rounded-md border border-line bg-surface pl-8 pr-3 py-1.5 text-xs text-ink-primary placeholder:text-ink-muted focus:border-brand focus:outline-none"
               />
             </div>
@@ -431,28 +362,11 @@ function HomeInner() {
               <Skeleton className="h-9 w-full" />
             </Panel>
           ) : filteredDatasets.length === 0 ? (
-            <EmptyState
-              icon={<Database className="h-5 w-5" />}
-              title={search ? "No matching datasets" : "No datasets in this workspace"}
-              description={
-                search
-                  ? "Try clearing your filter query."
-                  : "Drop a UTF-8 CSV in the ingest panel or launch the synthetic January orders sample."
-              }
-              action={
-                !search && (
-                  <button
-                    type="button"
-                    onClick={handleTrySample}
-                    disabled={sampleBusy}
-                    className="inline-flex items-center gap-1.5 rounded-md bg-brand px-3.5 py-2 text-xs font-semibold text-brand-ink hover:bg-brand-strong"
-                  >
-                    <Play className="h-3.5 w-3.5" />
-                    Try sample orders
-                  </button>
-                )
-              }
-            />
+            <Panel className="flex flex-wrap items-center justify-between gap-4 p-6">
+              <span className="text-sm text-ink-secondary">{search || filter !== "all" ? "No datasets match these filters." : "Imported files will appear here. Samples stay separate."}</span>
+              {search || filter !== "all" ? <button className="text-sm text-brand" onClick={()=>{setFilter("all");setSearch("")}}>Clear filters</button> :
+                <Link href="/?action=upload" className="flex items-center gap-1 text-sm font-semibold text-brand"><Plus size={16}/>Import file</Link>}
+            </Panel>
           ) : (
             <Panel className="overflow-hidden">
               <div className="overflow-x-auto">
@@ -504,7 +418,7 @@ function HomeInner() {
                             href={`/dataset?id=${ds.id}`}
                             className="font-medium text-ink-primary hover:text-brand transition-colors"
                           >
-                            {ds.name}
+                            {ds.is_sample ? `Sample orders · ${ds.id.slice(0,6)}` : ds.name}
                           </Link>
                           <div className="mt-0.5 flex items-center gap-2 font-mono text-[11px] text-ink-muted tabular-nums">
                             <span>
@@ -547,7 +461,7 @@ function HomeInner() {
                             </Link>
                             <button
                               type="button"
-                              onClick={() => handleDelete(ds.id, ds.name)}
+                              onClick={() => handleDelete(ds.id, ds.is_sample ? `Sample orders · ${ds.id.slice(0,6)}` : ds.name)}
                               aria-label={`Delete ${ds.name}`}
                               className="rounded-md p-1.5 text-ink-muted transition-colors hover:bg-rose-500/10 hover:text-rose-400"
                             >
@@ -564,54 +478,10 @@ function HomeInner() {
           )}
         </div>
 
-        {/* Right: Upload & Sample Quick-Start (5 cols) */}
-        <div className="lg:col-span-5 space-y-4">
-          <Panel className="p-4 space-y-3">
-            <div className="flex items-center justify-between">
-              <h2 className="text-sm font-semibold text-ink-primary">Ingest CSV dataset</h2>
-              <span className="font-mono text-[10px] uppercase tracking-wider text-ink-muted">
-                Immutable staging
-              </span>
-            </div>
-            <UploadDropzone
-              session={session}
-              onSuccess={async (datasetId) => {
-                await qc.invalidateQueries({ queryKey: ["datasets"] });
-                await qc.invalidateQueries({ queryKey: ["runs"] });
-                notify("success", "Dataset ingested", "Parquet snapshot & profile ready.");
-                router.push(`/dataset?id=${datasetId}&tab=import`);
-              }}
-            />
-          </Panel>
-
-          <Panel className="p-4 space-y-2.5">
-            <div className="flex items-center gap-2">
-              <FileSpreadsheet className="h-4 w-4 text-brand" aria-hidden="true" />
-              <h3 className="text-xs font-semibold text-ink-primary">Bundled synthetic benchmark</h3>
-            </div>
-            <p className="text-xs text-ink-secondary leading-relaxed">
-              Test the complete diagnostic workflow with <code className="font-mono text-ink-primary">orders.csv</code>{" "}
-              (8 records with a status typo, padded whitespace, exact duplicate, missing amount, and
-              impossible date <code className="font-mono">2025-02-30</code>). Replay against February
-              key conflicts and March schema drift.
-            </p>
-            <button
-              type="button"
-              onClick={handleTrySample}
-              disabled={sampleBusy}
-              className="inline-flex items-center gap-1.5 rounded-md border border-brand/40 bg-brand-muted px-3 py-1.5 text-xs font-medium text-brand transition-colors hover:bg-brand/20 disabled:opacity-50"
-            >
-              {sampleBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Play className="h-3.5 w-3.5" />}
-              Launch synthetic orders
-            </button>
-          </Panel>
-        </div>
-      </div>
-
       {/* Recent Diagnostic Activity */}
       <div className="space-y-2.5">
         <div className="flex items-center justify-between">
-          <h2 className="text-sm font-semibold text-ink-primary">Recent diagnostic activity</h2>
+          <h2 className="text-sm font-semibold text-ink-primary">Recent activity</h2>
           <Link href="/runs" className="text-xs font-medium text-brand hover:underline">
             View all runs
           </Link>
@@ -622,12 +492,12 @@ function HomeInner() {
           </Panel>
         ) : runs.length === 0 ? (
           <Panel className="px-4 py-6 text-center text-xs text-ink-muted">
-            No diagnostic runs recorded yet. Ingest a dataset to start tracking activity.
+            Imports, scans and exports will appear here.
           </Panel>
         ) : (
           <Panel className="divide-y divide-line">
             {runs.slice(0, 6).map((r) => {
-              const ds = datasets.find((d) => d.id === r.dataset_id);
+              const ds = all.find((d) => d.id === r.dataset_id);
               return (
                 <Link
                   key={r.id}
