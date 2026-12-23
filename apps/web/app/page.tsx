@@ -128,7 +128,7 @@ function HomeInner() {
     const needsReviewCount = datasets.filter((d) => d.latest_scan?.needs_review).length;
     const healthyCount = datasets.filter((d) => d.latest_scan && !d.latest_scan.needs_review).length;
     const unscannedCount = datasets.filter((d) => !d.latest_scan).length;
-    const blockedRuns = runs.filter((r) => r.state === "blocked").length;
+
     return {
       avgScore,
       scannedCount: scanned.length,
@@ -137,7 +137,7 @@ function HomeInner() {
       needsReviewCount,
       healthyCount,
       unscannedCount,
-      blockedRuns,
+
     };
   }, [datasets, runs]);
 
@@ -180,7 +180,7 @@ function HomeInner() {
         recs.push({
           id: `issues-${ds.id}`,
           severity: "warning",
-          title: `Review ${ds.latest_scan.issue_count} open issue${ds.latest_scan.issue_count === 1 ? "" : "s"} in ${ds.name}`,
+          title: `Review ${ds.latest_scan.issue_count} issue${ds.latest_scan.issue_count === 1 ? "" : "s"} in ${ds.name}`,
           detail: `Current health score is ${formatScore(ds.latest_scan.score)}. Inspect evidence and preview fixes.`,
           href: `/dataset?id=${ds.id}&tab=issues`,
           cta: "Explore issues",
@@ -229,10 +229,10 @@ function HomeInner() {
       </div>
       <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
         {[
-          {label:"Average score",value:metrics.avgScore?.toFixed(1) ?? "—",hint:metrics.scannedCount ? `Across ${metrics.scannedCount} scored datasets` : "Run a scan to see a score",icon:CircleGauge},
+          {label:"Average score",value:metrics.avgScore?.toFixed(1) ?? "—",hint:metrics.scannedCount ? `${metrics.scannedCount} scored ${metrics.scannedCount === 1 ? "dataset" : "datasets"}` : "Run a scan to see a score",icon:CircleGauge},
           {label:"Your datasets",value:datasets.length,hint:`${metrics.unscannedCount} awaiting a scan`,icon:Database},
           {label:"Total rows",value:metrics.totalRows.toLocaleString(),hint:"Across current versions",icon:Layers},
-          {label:"Findings",value:metrics.openIssues,hint:`${metrics.needsReviewCount} datasets need review`,icon:ClipboardList},
+          {label:"Findings",value:metrics.openIssues,hint:`${metrics.needsReviewCount} ${metrics.needsReviewCount === 1 ? "dataset needs" : "datasets need"} review`,icon:ClipboardList},
         ].map(({label,value,hint,icon:Icon},i) => (
           <section key={label} className={`metric metric-${i}`}>
             <div className="flex items-center justify-between gap-2 text-sm font-medium">{label}<Icon size={19}/></div>
@@ -250,7 +250,7 @@ function HomeInner() {
           }}/>
         </section>
         {/* Right: Recommended Next Actions (7 cols) */}
-        <Panel className="lg:col-span-7 p-5 flex flex-col justify-between">
+        <Panel className="lg:col-span-7 p-5 flex flex-col">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
               <Sparkles className="h-4 w-4 text-brand" aria-hidden="true" />
@@ -259,6 +259,20 @@ function HomeInner() {
 
           </div>
 
+          {datasets.length > 0 && (
+            <div className="mt-4 space-y-2 border-b pb-4">
+              <div className="flex h-2 overflow-hidden rounded-full bg-elevated" aria-hidden="true">
+                <span className="bg-emerald-500" style={{width:metrics.healthyCount / datasets.length * 100 + "%"}} />
+                <span className="bg-amber-400" style={{width:metrics.needsReviewCount / datasets.length * 100 + "%"}} />
+                <span className="bg-slate-400" style={{width:metrics.unscannedCount / datasets.length * 100 + "%"}} />
+              </div>
+              <div className="flex flex-wrap gap-x-5 gap-y-1 text-xs text-ink-secondary">
+                <span>{metrics.healthyCount} clear</span>
+                <button className="hover:underline" onClick={() => {setShowCopies(false);setSearch("");setFilter("review");document.getElementById("directory")?.scrollIntoView({block:"center"})}}>{metrics.needsReviewCount} for review</button>
+                <button className="hover:underline" onClick={() => {setShowCopies(false);setSearch("");setFilter("unscanned");document.getElementById("directory")?.scrollIntoView({block:"center"})}}>{metrics.unscannedCount} unscanned</button>
+              </div>
+            </div>
+          )}
           {loadingDatasets ? (
             <div className="mt-4 space-y-2.5">
               <Skeleton className="h-12 w-full" />
@@ -270,12 +284,12 @@ function HomeInner() {
                 <p className="text-xs font-medium text-ink-primary">
                   {datasets.length === 0
                     ? "Start your first diagnostic check"
-                    : "No pending scan recommendations"}
+                    : "No pending reviews"}
                 </p>
                 <p className="text-xs text-ink-secondary">
                   {datasets.length === 0
                     ? "Import a file, choose rules, then review the flagged rows. You can also practice on eight sample orders."
-                    : "Upload the next monthly report to verify schema compatibility and replay saved recipes."}
+                    : "Open any dataset to inspect its results or upload a new version."}
                 </p>
               </div>
               {datasets.length === 0 && (
@@ -331,7 +345,7 @@ function HomeInner() {
         </Panel>
       </div>
 
-      <div className="space-y-4">
+      <div id="directory" className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <h2 className="mr-auto text-lg font-semibold">{showCopies ? "Sample history" : "Your datasets"}</h2>
             {samples.length > 0 && <button className="text-sm font-medium text-brand" onClick={() => {
@@ -507,7 +521,7 @@ function HomeInner() {
                   <div className="flex items-center gap-3 min-w-0">
                     <StatusBadge status={r.state} />
                     <span className="font-mono font-medium text-ink-primary">{r.kind}</span>
-                    {ds && <span className="truncate text-ink-secondary">{ds.name}</span>}
+                    {ds && <span className="truncate text-ink-secondary">{ds.is_sample ? `Sample orders · ${ds.id.slice(0,6)}` : ds.name}</span>}
                     {r.error_code && (
                       <span className="rounded bg-rose-500/10 px-1.5 py-0.5 font-mono text-[11px] text-rose-400">
                         {r.error_code}
