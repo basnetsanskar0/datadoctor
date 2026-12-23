@@ -1,0 +1,50 @@
+name: Publish verified DataDoctor 0.3.0 binaries
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/publish-030.yml']
+permissions:
+  contents: write
+  actions: read
+jobs:
+  publish:
+    if: github.repository == 'basnetsanskar0/datadoctor' && github.event.before == '68f38d7e6feafb1d09f9bd818ada84ba03244117'
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: basnetsanskar0/datadoctor
+      TARGET: 68f38d7e6feafb1d09f9bd818ada84ba03244117
+      SOURCE: 87d42683605ba455b6ed4c23681aece2c1a54bee
+    steps:
+      - name: Verify the successful build matches the merged tree
+        run: |
+          set -eu
+          test "$(gh api repos/$GH_REPO/actions/runs/51247151111 --jq '.head_sha + ":" + .conclusion')" = "$SOURCE:success"
+          for ref in "$TARGET" "$SOURCE"; do
+            test "$(gh api repos/$GH_REPO/git/commits/$ref --jq '.tree.sha')" = "43e09ecbeb8267828c58ab475f768732e358eec1"
+          done
+      - name: Download and verify all three artifacts before publication
+        run: |
+          set -eu
+          mkdir release
+          fetch_asset() {
+            gh api "repos/$GH_REPO/actions/artifacts/$1/zip" > artifact.zip
+            echo "$2  artifact.zip" | sha256sum --check
+            unzip -p artifact.zip "$3" > "release/$3"
+            test -s "release/$3"
+          }
+          fetch_asset 17625334468 b75564ef123926ea4268aec581d78e4f9b3f19dda3f1bf27e30a6d1ee7d22ca3 DataDoctor-windows-x64.exe
+          fetch_asset 17626948104 86c071756ad4bdcdc6e52b4b42c3f43da2d278e93b8f10ca5d9b000d41c2b6c7 DataDoctor-linux-x64
+          fetch_asset 17627665444 93b6d48085990cb89f2cf0ed5b402e42c297166bad85ef5518b5ef3f18704bf5 DataDoctor-macos-arm64
+          (cd release && sha256sum DataDoctor-* > SHA256SUMS.txt)
+          gh release create v0.3.0 release/* --target "$TARGET" --latest --title "DataDoctor v0.3.0" --notes "Import and export Excel workbooks, filter datasets by scan status, and resume sample orders without adding copies. CSV workflows remain available.
+
+          Select one worksheet per import. Convert formulas to values first. Excel exports store cells as literal text.
+
+          Download the file for your platform below. Windows builds are unsigned. SHA256SUMS.txt lists the checksums for the three binaries."
+      - name: Remove only the unchanged merged feature branch
+        run: |
+          set -eu
+          test "$(gh api repos/$GH_REPO/git/ref/heads/feature/excel-workspace --jq '.object.sha')" = "$SOURCE"
+          test "$(gh api repos/$GH_REPO/compare/$SOURCE...main --jq '.merge_base_commit.sha')" = "$SOURCE"
+          gh api -X DELETE repos/$GH_REPO/git/refs/heads/feature/excel-workspace
