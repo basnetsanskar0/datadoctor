@@ -1,42 +1,57 @@
 "use client";
 
-import { useState, useRef } from "react";
+import { Suspense, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
+  Activity,
+  AlertTriangle,
   ArrowRight,
+  ArrowUpDown,
+  CheckCircle2,
   Database,
   FileSpreadsheet,
   Loader2,
   Play,
-  ShieldCheck,
+  Search,
+  ShieldAlert,
+  Sparkles,
   Trash2,
-  Upload,
 } from "lucide-react";
-import { api, ApiError, waitForRun } from "@/lib/api/client";
-import { formatBytes, formatDateTime, formatScore } from "@/lib/formatting/format";
+import { api, waitForRun } from "@/lib/api/client";
+import { formatDateTime, formatScore } from "@/lib/formatting/format";
 import { StatusBadge } from "@/components/status-badge";
+import { EmptyState, Panel, Skeleton } from "@/components/ui/primitives";
+import { UploadDropzone } from "@/components/upload/upload-dropzone";
+import { useToast } from "@/components/toast-provider";
 
-export default function HomePage() {
+type SortKey = "updated" | "name" | "rows" | "score";
+
+function HomeInner() {
   const router = useRouter();
+  const searchParams = useSearchParams();
   const qc = useQueryClient();
-  const fileRef = useRef<HTMLInputElement | null>(null);
+  const { notify } = useToast();
 
-  const [datasetName, setDatasetName] = useState("");
-  const [selectedFile, setSelectedFile] = useState<File | null>(null);
-  const [busyMessage, setBusyMessage] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [sampleBusy, setSampleBusy] = useState(false);
+  const [search, setSearch] = useState("");
+  const [sortBy, setSortBy] = useState<SortKey>("updated");
+  const [sortAsc, setSortAsc] = useState(false);
 
   const { data: session } = useQuery({ queryKey: ["session"], queryFn: api.getSession });
-  const { data: listData, isLoading } = useQuery({
+  const { data: listData, isLoading: loadingDatasets } = useQuery({
     queryKey: ["datasets"],
     queryFn: api.listDatasets,
   });
+  const { data: runsData, isLoading: loadingRuns } = useQuery({
+    queryKey: ["runs"],
+    queryFn: () => api.listRuns(),
+  });
 
   async function handleTrySample() {
-    setError(null);
-    setBusyMessage("Creating dataset and ingesting synthetic orders.csv...");
+    if (sampleBusy) return;
+    setSampleBusy(true);
     try {
       const ds = await api.createDataset("Monthly orders (sample)");
       const { run_id } = await api.ingestSample(ds.id, "orders");
@@ -45,293 +60,620 @@ export default function HomePage() {
         throw new Error(run.error_message || `Sample ingest ended in state ${run.state}`);
       }
       await qc.invalidateQueries({ queryKey: ["datasets"] });
+      await qc.invalidateQueries({ queryKey: ["runs"] });
+      notify("success", "Sample dataset ingested", "8 rows staged from orders.csv.");
       router.push(`/dataset?id=${ds.id}&tab=import`);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to start sample");
-      setBusyMessage(null);
+      notify("error", "Sample ingest failed", err instanceof Error ? err.message : undefined);
+      setSampleBusy(false);
     }
   }
 
-  async function handleUpload(e: React.FormEvent) {
-    e.preventDefault();
-    if (!selectedFile) {
-      setError("Choose a UTF-8 CSV file to upload.");
-      return;
+  // Handle ?action=sample from command palette
+  useEffect(() => {
+    if (searchParams.get("action") === "sample" && !sampleBusy) {
+      router.replace("/", { scroll: false });
+      handleTrySample();
     }
-    setError(null);
-    const name = datasetName.trim() || selectedFile.name.replace(/\.csv$/i, "") || "Untitled dataset";
-    setBusyMessage(`Uploading ${selectedFile.name} and staging immutable copy...`);
-    try {
-      const ds = await api.createDataset(name);
-      const { run_id } = await api.uploadCsv(ds.id, selectedFile);
-      setBusyMessage("Worker is parsing CSV and generating Parquet snapshot...");
-      const run = await waitForRun(run_id);
-      if (run.state !== "succeeded") {
-        setError(run.error_message || `Ingest failed (${run.error_code || "error"}).`);
-        setBusyMessage(null);
-        await qc.invalidateQueries({ queryKey: ["datasets"] });
-        return;
-      }
-      await qc.invalidateQueries({ queryKey: ["datasets"] });
-      router.push(`/dataset?id=${ds.id}&tab=import`);
-    } catch (err) {
-      const msg = err instanceof ApiError ? `${err.code}: ${err.message}` : (err as Error).message;
-      setError(msg);
-      setBusyMessage(null);
-    }
-  }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [searchParams]);
 
   async function handleDelete(id: string, name: string) {
-    if (!window.confirm(`Delete "${name}" and schedule removal of all its versions and artifacts?`)) {
+    if (!window.confirm(`Delete "${name}" and remove all its versions and artifacts?`)) {
       return;
     }
     try {
       await api.deleteDataset(id);
       await qc.invalidateQueries({ queryKey: ["datasets"] });
+      await qc.invalidateQueries({ queryKey: ["runs"] });
+      notify("info", `Deleted "${name}"`, "Artifact cleanup queued.");
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Delete failed");
+      notify("error", "Delete failed", err instanceof Error ? err.message : undefined);
     }
   }
 
   const datasets = listData?.datasets || [];
+  const runs = runsData?.runs || [];
+
+  // Real aggregate metrics (never fabricated)
+  const metrics = useMemo(() => {
+    const scanned = datasets.filter((d) => d.latest_scan && d.latest_scan.score !== null);
+    const avgScore =
+      scanned.length > 0
+        ? scanned.reduce((acc, d) => acc + (d.latest_scan!.score || 0), 0) / scanned.length
+        : null;
+    const totalRows = datasets.reduce((acc, d) => acc + (d.current_version?.row_count || 0), 0);
+    const openIssues = datasets.reduce((acc, d) => acc + (d.latest_scan?.issue_count || 0), 0);
+    const needsReviewCount = datasets.filter((d) => d.latest_scan?.needs_review).length;
+    const healthyCount = datasets.filter((d) => d.latest_scan && !d.latest_scan.needs_review).length;
+    const unscannedCount = datasets.filter((d) => !d.latest_scan).length;
+    const blockedRuns = runs.filter((r) => r.state === "blocked").length;
+    return {
+      avgScore,
+      scannedCount: scanned.length,
+      totalRows,
+      openIssues,
+      needsReviewCount,
+      healthyCount,
+      unscannedCount,
+      blockedRuns,
+    };
+  }, [datasets, runs]);
+
+  // Real recommended next actions derived solely from live workspace state
+  const recommendations = useMemo(() => {
+    const recs: {
+      id: string;
+      severity: "warning" | "error" | "info";
+      title: string;
+      detail: string;
+      href: string;
+      cta: string;
+    }[] = [];
+
+    const recentBlocked = runs.find((r) => r.state === "blocked");
+    if (recentBlocked) {
+      const ds = datasets.find((d) => d.id === recentBlocked.dataset_id);
+      recs.push({
+        id: `blocked-${recentBlocked.id}`,
+        severity: "error",
+        title: `Schema drift blocked ${ds ? ds.name : "a recent run"}`,
+        detail: recentBlocked.error_message || "Incoming columns did not match the pinned contract.",
+        href: `/run?id=${recentBlocked.id}`,
+        cta: "Inspect diff",
+      });
+    }
+
+    for (const ds of datasets) {
+      if (recs.length >= 3) break;
+      if (!ds.latest_scan && ds.current_version) {
+        recs.push({
+          id: `unscanned-${ds.id}`,
+          severity: "info",
+          title: `Confirm policy & run scan on ${ds.name}`,
+          detail: `${ds.current_version.row_count.toLocaleString()} rows ingested (v${ds.current_version.sequence}) awaiting rule confirmation.`,
+          href: `/dataset?id=${ds.id}&tab=import`,
+          cta: "Configure rules",
+        });
+      } else if (ds.latest_scan?.needs_review) {
+        recs.push({
+          id: `issues-${ds.id}`,
+          severity: "warning",
+          title: `Review ${ds.latest_scan.issue_count} open issue${ds.latest_scan.issue_count === 1 ? "" : "s"} in ${ds.name}`,
+          detail: `Current health score is ${formatScore(ds.latest_scan.score)}. Inspect evidence and preview fixes.`,
+          href: `/dataset?id=${ds.id}&tab=issues`,
+          cta: "Explore issues",
+        });
+      }
+    }
+
+    return recs;
+  }, [datasets, runs]);
+
+  const filteredDatasets = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    const list = q
+      ? datasets.filter((d) => d.name.toLowerCase().includes(q))
+      : [...datasets];
+    list.sort((a, b) => {
+      let cmp = 0;
+      if (sortBy === "name") cmp = a.name.localeCompare(b.name);
+      else if (sortBy === "rows")
+        cmp = (a.current_version?.row_count || 0) - (b.current_version?.row_count || 0);
+      else if (sortBy === "score")
+        cmp = (a.latest_scan?.score ?? -1) - (b.latest_scan?.score ?? -1);
+      else cmp = new Date(a.updated_at).getTime() - new Date(b.updated_at).getTime();
+      return sortAsc ? cmp : -cmp;
+    });
+    return list;
+  }, [datasets, search, sortBy, sortAsc]);
+
+  function toggleSort(key: SortKey) {
+    if (sortBy === key) setSortAsc((v) => !v);
+    else {
+      setSortBy(key);
+      setSortAsc(key === "name");
+    }
+  }
 
   return (
-    <div className="space-y-8">
-      <section className="rounded-xl border border-slate-200 bg-white p-6 sm:p-8 shadow-sm">
-        <div className="max-w-3xl space-y-3">
-          <p className="text-xs font-semibold uppercase tracking-wider text-accent-700">
-            Evidence-first data cleaning
-          </p>
-          <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight text-slate-900">
-            Find data issues, review every change, and replay trusted recipes.
+    <div className="space-y-6">
+      {/* Command center header */}
+      <div className="flex flex-wrap items-end justify-between gap-4">
+        <div className="space-y-1">
+          <div className="inline-flex items-center gap-1.5 font-mono text-[11px] uppercase tracking-wider text-brand">
+            <span className="h-1.5 w-1.5 rounded-full bg-brand" />
+            Data Health Command Center
+          </div>
+          <h1 className="text-2xl font-semibold tracking-[-0.03em] text-ink-primary">
+            Diagnose, verify, and replay clean data.
           </h1>
-          <p className="text-sm sm:text-base text-slate-600 leading-relaxed">
-            Uploads stay immutable and scans never modify your file. Preview exact before-and-after
-            diffs, keep unresolved records visible for human decisions, and block future files when
-            their schema drifts.
-          </p>
         </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={handleTrySample}
+            disabled={sampleBusy}
+            className="inline-flex items-center gap-2 rounded-md bg-brand px-3.5 py-2 text-xs font-semibold text-brand-ink transition-colors hover:bg-brand-strong disabled:opacity-50"
+          >
+            {sampleBusy ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+            ) : (
+              <Play className="h-3.5 w-3.5" aria-hidden="true" />
+            )}
+            Try sample orders
+          </button>
+          <Link
+            href="/runs"
+            className="inline-flex items-center gap-1.5 rounded-md border border-line-strong bg-surface px-3 py-2 text-xs font-medium text-ink-primary transition-colors hover:bg-elevated"
+          >
+            <Activity className="h-3.5 w-3.5 text-ink-secondary" aria-hidden="true" />
+            Analysis History
+          </Link>
+        </div>
+      </div>
 
-        <div className="mt-6 grid gap-4 md:grid-cols-2">
-          <div className="flex flex-col justify-between rounded-lg border border-accent-200 bg-accent-50/50 p-5">
-            <div className="space-y-2">
-              <div className="inline-flex h-9 w-9 items-center justify-center rounded-lg bg-accent-600 text-white">
-                <FileSpreadsheet className="h-4 w-4" aria-hidden="true" />
+      {/* Asymmetrical Command Health Strip */}
+      <div className="grid gap-4 lg:grid-cols-12">
+        {/* Left: Workspace Health Telemetry (5 cols) */}
+        <Panel className="lg:col-span-5 p-5 flex flex-col justify-between bg-tech-grid">
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <div className="text-[11px] font-medium uppercase tracking-wider text-ink-muted">
+                Mean Workspace Health
               </div>
-              <h2 className="text-base font-semibold text-slate-900">Try sample orders</h2>
-              <p className="text-sm text-slate-600">
-                Loads the bundled 8-row synthetic January report (<code className="text-xs">orders.csv</code>)
-                through the real upload and worker pipeline. Includes a typo, extra spaces, an exact
-                duplicate, a missing amount, and an impossible date.
-              </p>
+              <div className="mt-1.5 flex items-baseline gap-2.5">
+                <span className="text-4xl font-semibold tracking-[-0.04em] tabular-nums text-ink-primary">
+                  {metrics.avgScore !== null ? metrics.avgScore.toFixed(1) : "—"}
+                </span>
+                <span className="font-mono text-xs text-ink-muted">
+                  {metrics.scannedCount > 0
+                    ? `across ${metrics.scannedCount} scanned`
+                    : "No scans yet"}
+                </span>
+              </div>
             </div>
-            <div className="mt-4">
-              <button
-                type="button"
-                onClick={handleTrySample}
-                disabled={Boolean(busyMessage)}
-                className="inline-flex items-center gap-2 rounded-lg bg-accent-600 px-4 py-2 text-sm font-medium text-white shadow-sm hover:bg-accent-700 disabled:opacity-50"
+            {metrics.avgScore !== null && (
+              <StatusBadge
+                status={metrics.openIssues > 0 ? "needs_review" : "clean"}
+                label={
+                  metrics.openIssues > 0
+                    ? `${metrics.openIssues} open issue${metrics.openIssues === 1 ? "" : "s"}`
+                    : "All healthy"
+                }
+              />
+            )}
+          </div>
+
+          <div className="mt-5 grid grid-cols-3 gap-2 border-t border-line pt-4">
+            <div>
+              <div className="text-[11px] text-ink-muted">Datasets</div>
+              <div className="mt-0.5 text-lg font-semibold tabular-nums text-ink-primary">
+                {datasets.length}
+              </div>
+            </div>
+            <div>
+              <div className="text-[11px] text-ink-muted">Tracked rows</div>
+              <div className="mt-0.5 text-lg font-semibold tabular-nums text-ink-primary">
+                {metrics.totalRows.toLocaleString()}
+              </div>
+            </div>
+            <div>
+              <div className="text-[11px] text-ink-muted">Drift blocks</div>
+              <div
+                className={`mt-0.5 text-lg font-semibold tabular-nums ${
+                  metrics.blockedRuns > 0 ? "text-amber-400" : "text-ink-primary"
+                }`}
               >
-                {busyMessage ? (
-                  <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-                ) : (
-                  <Play className="h-4 w-4" aria-hidden="true" />
-                )}
-                Try sample orders
-              </button>
+                {metrics.blockedRuns}
+              </div>
             </div>
           </div>
 
-          <form
-            onSubmit={handleUpload}
-            className="flex flex-col justify-between rounded-lg border border-slate-200 bg-slate-50/60 p-5"
-          >
-            <div className="space-y-3">
-              <div className="inline-flex h-9 w-9 items-center justify-center rounded-lg bg-slate-800 text-white">
-                <Upload className="h-4 w-4" aria-hidden="true" />
+          {datasets.length > 0 && (
+            <div className="mt-4 space-y-1.5">
+              <div className="flex h-1.5 w-full overflow-hidden rounded-full bg-elevated">
+                {metrics.healthyCount > 0 && (
+                  <div
+                    className="bg-emerald-400"
+                    style={{ width: `${(metrics.healthyCount / datasets.length) * 100}%` }}
+                  />
+                )}
+                {metrics.needsReviewCount > 0 && (
+                  <div
+                    className="bg-amber-400"
+                    style={{ width: `${(metrics.needsReviewCount / datasets.length) * 100}%` }}
+                  />
+                )}
+                {metrics.unscannedCount > 0 && (
+                  <div
+                    className="bg-ink-muted/40"
+                    style={{ width: `${(metrics.unscannedCount / datasets.length) * 100}%` }}
+                  />
+                )}
               </div>
-              <div>
-                <h2 className="text-base font-semibold text-slate-900">Upload a UTF-8 CSV</h2>
-                <p className="text-xs text-slate-600 mt-0.5">
-                  {session?.uploads_enabled === false
-                    ? "Arbitrary uploads are disabled in demo mode. Use the synthetic sample instead."
-                    : `Up to ${formatBytes(session?.limits.max_upload_bytes || 10 * 1024 * 1024)}, ${(
-                        session?.limits.max_rows || 100000
-                      ).toLocaleString()} rows, ${session?.limits.max_columns || 100} columns.`}
+              <div className="flex items-center justify-between text-[11px] text-ink-muted tabular-nums">
+                <span>{metrics.healthyCount} healthy</span>
+                <span>{metrics.needsReviewCount} needs review</span>
+                <span>{metrics.unscannedCount} unscanned</span>
+              </div>
+            </div>
+          )}
+        </Panel>
+
+        {/* Right: Recommended Next Actions (7 cols) */}
+        <Panel className="lg:col-span-7 p-5 flex flex-col justify-between">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <Sparkles className="h-4 w-4 text-brand" aria-hidden="true" />
+              <h2 className="text-sm font-semibold text-ink-primary">Recommended next actions</h2>
+            </div>
+            <span className="font-mono text-[11px] text-ink-muted">Live diagnostics queue</span>
+          </div>
+
+          {loadingDatasets ? (
+            <div className="mt-4 space-y-2.5">
+              <Skeleton className="h-12 w-full" />
+              <Skeleton className="h-12 w-full" />
+            </div>
+          ) : recommendations.length === 0 ? (
+            <div className="mt-4 flex flex-1 items-center justify-between rounded-lg border border-line bg-canvas/50 p-4">
+              <div className="space-y-1">
+                <p className="text-xs font-medium text-ink-primary">
+                  {datasets.length === 0
+                    ? "Start your first diagnostic check"
+                    : "All scanned datasets look healthy"}
+                </p>
+                <p className="text-xs text-ink-secondary">
+                  {datasets.length === 0
+                    ? "Load the 8-row synthetic orders fixture to explore scoring, evidence, before/after diffs, and DataFlow replay."
+                    : "Upload the next monthly report to verify schema compatibility and replay saved recipes."}
                 </p>
               </div>
-              <div className="grid gap-2 sm:grid-cols-2">
-                <label className="block">
-                  <span className="sr-only">Dataset name</span>
-                  <input
-                    type="text"
-                    placeholder="Dataset name (optional)"
-                    value={datasetName}
-                    onChange={(e) => setDatasetName(e.target.value)}
-                    disabled={session?.uploads_enabled === false || Boolean(busyMessage)}
-                    className="w-full rounded-md border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-accent-600 focus:outline-none disabled:bg-slate-100"
-                  />
-                </label>
-                <label className="block">
-                  <span className="sr-only">CSV file</span>
-                  <input
-                    ref={fileRef}
-                    type="file"
-                    accept=".csv,text/csv"
-                    onChange={(e) => setSelectedFile(e.target.files?.[0] || null)}
-                    disabled={session?.uploads_enabled === false || Boolean(busyMessage)}
-                    className="block w-full text-xs text-slate-600 file:mr-2 file:rounded-md file:border file:border-slate-300 file:bg-white file:px-2.5 file:py-1.5 file:text-xs file:font-medium file:text-slate-700 hover:file:bg-slate-50"
-                  />
-                </label>
-              </div>
+              {datasets.length === 0 && (
+                <button
+                  type="button"
+                  onClick={handleTrySample}
+                  disabled={sampleBusy}
+                  className="ml-4 shrink-0 rounded-md border border-brand/40 bg-brand-muted px-3 py-1.5 text-xs font-medium text-brand hover:bg-brand/20"
+                >
+                  Run sample
+                </button>
+              )}
             </div>
-            <div className="mt-4 flex items-center justify-between gap-2">
-              <button
-                type="submit"
-                disabled={session?.uploads_enabled === false || !selectedFile || Boolean(busyMessage)}
-                className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-800 hover:bg-slate-50 disabled:opacity-50"
-              >
-                <Upload className="h-4 w-4" aria-hidden="true" />
-                Upload and inspect
-              </button>
-              <span className="inline-flex items-center gap-1 text-xs text-slate-500">
-                <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
-                Stored as raw strings
-              </span>
-            </div>
-          </form>
-        </div>
-
-        {busyMessage && (
-          <div
-            role="status"
-            className="mt-4 flex items-center gap-2 rounded-lg border border-sky-200 bg-sky-50 px-4 py-2.5 text-sm text-sky-800"
-          >
-            <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-            {busyMessage}
-          </div>
-        )}
-        {error && (
-          <div
-            role="alert"
-            className="mt-4 rounded-lg border border-rose-200 bg-rose-50 px-4 py-2.5 text-sm text-rose-800"
-          >
-            {error}
-          </div>
-        )}
-      </section>
-
-      <section className="space-y-3">
-        <div className="flex items-center justify-between">
-          <h2 className="text-lg font-semibold text-slate-900">Recent datasets</h2>
-          <span className="text-xs text-slate-500 tabular-nums">{datasets.length} active</span>
-        </div>
-
-        {isLoading ? (
-          <div className="rounded-xl border border-slate-200 bg-white p-8 text-center text-sm text-slate-500">
-            Loading datasets...
-          </div>
-        ) : datasets.length === 0 ? (
-          <div className="rounded-xl border border-dashed border-slate-300 bg-white p-10 text-center">
-            <Database className="mx-auto h-8 w-8 text-slate-400" aria-hidden="true" />
-            <p className="mt-2 text-sm font-medium text-slate-800">No datasets yet</p>
-            <p className="mt-1 text-xs text-slate-500">
-              Start with &ldquo;Try sample orders&rdquo; above or upload your own CSV file.
-            </p>
-          </div>
-        ) : (
-          <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
-            <table className="min-w-full divide-y divide-slate-200 text-sm">
-              <thead className="bg-slate-50 text-left text-xs font-medium uppercase tracking-wider text-slate-500">
-                <tr>
-                  <th className="px-4 py-3">Dataset</th>
-                  <th className="px-4 py-3">Current head</th>
-                  <th className="px-4 py-3 text-right">Rows</th>
-                  <th className="px-4 py-3 text-right">Score</th>
-                  <th className="px-4 py-3">Status</th>
-                  <th className="px-4 py-3">Updated</th>
-                  <th className="px-4 py-3 text-right">Actions</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {datasets.map((ds) => (
-                  <tr key={ds.id} className="hover:bg-slate-50/80">
-                    <td className="px-4 py-3 font-medium text-slate-900">
-                      <Link href={`/dataset?id=${ds.id}`} className="hover:text-accent-700 hover:underline">
-                        {ds.name}
-                      </Link>
-                      <div className="text-xs font-normal text-slate-500 tabular-nums">
-                        {ds.version_count} version{ds.version_count === 1 ? "" : "s"}
+          ) : (
+            <div className="mt-3 divide-y divide-line">
+              {recommendations.map((rec) => {
+                const Icon =
+                  rec.severity === "error"
+                    ? ShieldAlert
+                    : rec.severity === "warning"
+                    ? AlertTriangle
+                    : CheckCircle2;
+                const iconColor =
+                  rec.severity === "error"
+                    ? "text-rose-400"
+                    : rec.severity === "warning"
+                    ? "text-amber-400"
+                    : "text-sky-400";
+                return (
+                  <div
+                    key={rec.id}
+                    className="flex flex-wrap items-center justify-between gap-3 py-2.5 first:pt-1 last:pb-0"
+                  >
+                    <div className="flex min-w-0 items-start gap-2.5">
+                      <Icon className={`mt-0.5 h-4 w-4 shrink-0 ${iconColor}`} aria-hidden="true" />
+                      <div className="min-w-0">
+                        <p className="truncate text-xs font-medium text-ink-primary">{rec.title}</p>
+                        <p className="truncate text-[11px] text-ink-secondary">{rec.detail}</p>
                       </div>
-                    </td>
-                    <td className="px-4 py-3 text-slate-600 tabular-nums">
-                      {ds.current_version ? (
-                        <span>
-                          v{ds.current_version.sequence}{" "}
-                          <span className="text-xs text-slate-400">({ds.current_version.kind})</span>
-                        </span>
-                      ) : (
-                        <span className="text-xs text-slate-400">No valid version</span>
-                      )}
-                    </td>
-                    <td className="px-4 py-3 text-right tabular-nums text-slate-700">
-                      {ds.current_version ? ds.current_version.row_count.toLocaleString() : "—"}
-                    </td>
-                    <td className="px-4 py-3 text-right tabular-nums font-medium text-slate-900">
-                      {ds.latest_scan ? formatScore(ds.latest_scan.score) : "—"}
-                    </td>
-                    <td className="px-4 py-3">
-                      {ds.latest_scan ? (
-                        <StatusBadge
-                          status={ds.latest_scan.needs_review ? "needs_review" : "clean"}
-                          label={
-                            ds.latest_scan.needs_review
-                              ? `${ds.latest_scan.issue_count} issue${ds.latest_scan.issue_count === 1 ? "" : "s"}`
-                              : "No open issues"
-                          }
-                        />
-                      ) : (
-                        <span className="text-xs text-slate-400">Not scanned</span>
-                      )}
-                    </td>
-                    <td className="px-4 py-3 text-xs text-slate-500">{formatDateTime(ds.updated_at)}</td>
-                    <td className="px-4 py-3 text-right">
-                      <div className="inline-flex items-center gap-2">
-                        <Link
-                          href={`/dataset?id=${ds.id}`}
-                          className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
-                        >
-                          Open
-                          <ArrowRight className="h-3 w-3" aria-hidden="true" />
-                        </Link>
+                    </div>
+                    <Link
+                      href={rec.href}
+                      className="inline-flex shrink-0 items-center gap-1 rounded-md border border-line-strong bg-elevated px-2.5 py-1 text-[11px] font-medium text-ink-primary transition-colors hover:border-brand/50 hover:text-brand"
+                    >
+                      {rec.cta}
+                      <ArrowRight className="h-3 w-3" aria-hidden="true" />
+                    </Link>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </Panel>
+      </div>
+
+      {/* Main Split: Datasets Directory + Upload Dropzone */}
+      <div className="grid gap-6 lg:grid-cols-12">
+        {/* Left: Datasets table (7 cols) */}
+        <div className="lg:col-span-7 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-sm font-semibold text-ink-primary">Datasets</h2>
+            <div className="relative w-full sm:w-56">
+              <Search
+                className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-ink-muted"
+                aria-hidden="true"
+              />
+              <input
+                type="text"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Filter datasets..."
+                className="w-full rounded-md border border-line bg-surface pl-8 pr-3 py-1.5 text-xs text-ink-primary placeholder:text-ink-muted focus:border-brand focus:outline-none"
+              />
+            </div>
+          </div>
+
+          {loadingDatasets ? (
+            <Panel className="p-4 space-y-3">
+              <Skeleton className="h-9 w-full" />
+              <Skeleton className="h-9 w-full" />
+              <Skeleton className="h-9 w-full" />
+            </Panel>
+          ) : filteredDatasets.length === 0 ? (
+            <EmptyState
+              icon={<Database className="h-5 w-5" />}
+              title={search ? "No matching datasets" : "No datasets in this workspace"}
+              description={
+                search
+                  ? "Try clearing your filter query."
+                  : "Drop a UTF-8 CSV in the ingest panel or launch the synthetic January orders sample."
+              }
+              action={
+                !search && (
+                  <button
+                    type="button"
+                    onClick={handleTrySample}
+                    disabled={sampleBusy}
+                    className="inline-flex items-center gap-1.5 rounded-md bg-brand px-3.5 py-2 text-xs font-semibold text-brand-ink hover:bg-brand-strong"
+                  >
+                    <Play className="h-3.5 w-3.5" />
+                    Try sample orders
+                  </button>
+                )
+              }
+            />
+          ) : (
+            <Panel className="overflow-hidden">
+              <div className="overflow-x-auto">
+                <table className="min-w-full divide-y divide-line text-xs">
+                  <thead className="bg-sidebar text-left text-[11px] font-medium uppercase tracking-wider text-ink-muted">
+                    <tr>
+                      <th className="px-4 py-2.5">
                         <button
                           type="button"
-                          onClick={() => handleDelete(ds.id, ds.name)}
-                          aria-label={`Delete ${ds.name}`}
-                          className="rounded-md p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
+                          onClick={() => toggleSort("name")}
+                          className="inline-flex items-center gap-1 hover:text-ink-primary"
                         >
-                          <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                          Dataset
+                          <ArrowUpDown className="h-3 w-3" />
                         </button>
-                      </div>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </section>
+                      </th>
+                      <th className="px-3 py-2.5 text-right">
+                        <button
+                          type="button"
+                          onClick={() => toggleSort("rows")}
+                          className="inline-flex items-center gap-1 hover:text-ink-primary"
+                        >
+                          Rows
+                          <ArrowUpDown className="h-3 w-3" />
+                        </button>
+                      </th>
+                      <th className="px-3 py-2.5 text-right">
+                        <button
+                          type="button"
+                          onClick={() => toggleSort("score")}
+                          className="inline-flex items-center gap-1 hover:text-ink-primary"
+                        >
+                          Health
+                          <ArrowUpDown className="h-3 w-3" />
+                        </button>
+                      </th>
+                      <th className="px-3 py-2.5">Status</th>
+                      <th className="px-4 py-2.5 text-right">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-line">
+                    {filteredDatasets.map((ds) => (
+                      <tr
+                        key={ds.id}
+                        className="transition-colors hover:bg-elevated/50"
+                      >
+                        <td className="px-4 py-3">
+                          <Link
+                            href={`/dataset?id=${ds.id}`}
+                            className="font-medium text-ink-primary hover:text-brand transition-colors"
+                          >
+                            {ds.name}
+                          </Link>
+                          <div className="mt-0.5 flex items-center gap-2 font-mono text-[11px] text-ink-muted tabular-nums">
+                            <span>
+                              {ds.current_version
+                                ? `v${ds.current_version.sequence} (${ds.current_version.kind})`
+                                : "No valid version"}
+                            </span>
+                            <span>·</span>
+                            <span>{formatDateTime(ds.updated_at)}</span>
+                          </div>
+                        </td>
+                        <td className="px-3 py-3 text-right font-mono tabular-nums text-ink-secondary">
+                          {ds.current_version ? ds.current_version.row_count.toLocaleString() : "—"}
+                        </td>
+                        <td className="px-3 py-3 text-right font-mono font-semibold tabular-nums text-ink-primary">
+                          {ds.latest_scan ? formatScore(ds.latest_scan.score) : "—"}
+                        </td>
+                        <td className="px-3 py-3">
+                          {ds.latest_scan ? (
+                            <StatusBadge
+                              status={ds.latest_scan.needs_review ? "needs_review" : "clean"}
+                              label={
+                                ds.latest_scan.needs_review
+                                  ? `${ds.latest_scan.issue_count} issue${ds.latest_scan.issue_count === 1 ? "" : "s"}`
+                                  : "Healthy"
+                              }
+                            />
+                          ) : (
+                            <span className="text-[11px] text-ink-muted">Unscanned</span>
+                          )}
+                        </td>
+                        <td className="px-4 py-3 text-right">
+                          <div className="inline-flex items-center gap-1.5">
+                            <Link
+                              href={`/dataset?id=${ds.id}`}
+                              className="inline-flex items-center gap-1 rounded-md border border-line-strong bg-elevated px-2.5 py-1 text-[11px] font-medium text-ink-primary hover:border-brand/50 hover:text-brand"
+                            >
+                              Open
+                              <ArrowRight className="h-3 w-3" />
+                            </Link>
+                            <button
+                              type="button"
+                              onClick={() => handleDelete(ds.id, ds.name)}
+                              aria-label={`Delete ${ds.name}`}
+                              className="rounded-md p-1.5 text-ink-muted transition-colors hover:bg-rose-500/10 hover:text-rose-400"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </Panel>
+          )}
+        </div>
 
-      <section className="rounded-lg border border-slate-200 bg-white px-5 py-4 text-xs text-slate-600">
-        <strong className="font-semibold text-slate-800">Retention &amp; privacy:</strong>{" "}
+        {/* Right: Upload & Sample Quick-Start (5 cols) */}
+        <div className="lg:col-span-5 space-y-4">
+          <Panel className="p-4 space-y-3">
+            <div className="flex items-center justify-between">
+              <h2 className="text-sm font-semibold text-ink-primary">Ingest CSV dataset</h2>
+              <span className="font-mono text-[10px] uppercase tracking-wider text-ink-muted">
+                Immutable staging
+              </span>
+            </div>
+            <UploadDropzone
+              session={session}
+              onSuccess={async (datasetId) => {
+                await qc.invalidateQueries({ queryKey: ["datasets"] });
+                await qc.invalidateQueries({ queryKey: ["runs"] });
+                notify("success", "Dataset ingested", "Parquet snapshot & profile ready.");
+                router.push(`/dataset?id=${datasetId}&tab=import`);
+              }}
+            />
+          </Panel>
+
+          <Panel className="p-4 space-y-2.5">
+            <div className="flex items-center gap-2">
+              <FileSpreadsheet className="h-4 w-4 text-brand" aria-hidden="true" />
+              <h3 className="text-xs font-semibold text-ink-primary">Bundled synthetic benchmark</h3>
+            </div>
+            <p className="text-xs text-ink-secondary leading-relaxed">
+              Test the complete diagnostic workflow with <code className="font-mono text-ink-primary">orders.csv</code>{" "}
+              (8 records with a status typo, padded whitespace, exact duplicate, missing amount, and
+              impossible date <code className="font-mono">2025-02-30</code>). Replay against February
+              key conflicts and March schema drift.
+            </p>
+            <button
+              type="button"
+              onClick={handleTrySample}
+              disabled={sampleBusy}
+              className="inline-flex items-center gap-1.5 rounded-md border border-brand/40 bg-brand-muted px-3 py-1.5 text-xs font-medium text-brand transition-colors hover:bg-brand/20 disabled:opacity-50"
+            >
+              {sampleBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Play className="h-3.5 w-3.5" />}
+              Launch synthetic orders
+            </button>
+          </Panel>
+        </div>
+      </div>
+
+      {/* Recent Diagnostic Activity */}
+      <div className="space-y-2.5">
+        <div className="flex items-center justify-between">
+          <h2 className="text-sm font-semibold text-ink-primary">Recent diagnostic activity</h2>
+          <Link href="/runs" className="text-xs font-medium text-brand hover:underline">
+            View all runs
+          </Link>
+        </div>
+        {loadingRuns ? (
+          <Panel className="p-4">
+            <Skeleton className="h-10 w-full" />
+          </Panel>
+        ) : runs.length === 0 ? (
+          <Panel className="px-4 py-6 text-center text-xs text-ink-muted">
+            No diagnostic runs recorded yet. Ingest a dataset to start tracking activity.
+          </Panel>
+        ) : (
+          <Panel className="divide-y divide-line">
+            {runs.slice(0, 6).map((r) => {
+              const ds = datasets.find((d) => d.id === r.dataset_id);
+              return (
+                <Link
+                  key={r.id}
+                  href={`/run?id=${r.id}`}
+                  className="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5 text-xs transition-colors hover:bg-elevated/50"
+                >
+                  <div className="flex items-center gap-3 min-w-0">
+                    <StatusBadge status={r.state} />
+                    <span className="font-mono font-medium text-ink-primary">{r.kind}</span>
+                    {ds && <span className="truncate text-ink-secondary">{ds.name}</span>}
+                    {r.error_code && (
+                      <span className="rounded bg-rose-500/10 px-1.5 py-0.5 font-mono text-[11px] text-rose-400">
+                        {r.error_code}
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-3 text-[11px] text-ink-muted">
+                    <span className="font-mono">{r.stage}</span>
+                    <span>{formatDateTime(r.created_at)}</span>
+                  </div>
+                </Link>
+              );
+            })}
+          </Panel>
+        )}
+      </div>
+
+      {/* Privacy / Retention note */}
+      <div className="rounded-lg border border-line bg-sidebar px-4 py-3 text-[11px] text-ink-muted">
+        <strong className="font-semibold text-ink-secondary">Retention &amp; isolation:</strong>{" "}
         {session?.mode === "public"
-          ? "Each browser session gets its own isolated private workspace. Uploaded files and workspaces expire automatically after 24 hours (previews and exports after 1 hour) and may reset on server restart. Avoid uploading regulated or confidential data."
+          ? "Each browser session gets its own isolated private workspace (24h TTL; previews/exports expire after 1h). Avoid uploading regulated or confidential data."
           : session?.mode === "demo"
-          ? "Temporary sample workspaces expire automatically after 24 hours. Previews and exports expire after 1 hour. No arbitrary uploads are accepted."
+          ? "Temporary sample workspaces expire automatically after 24 hours. Arbitrary uploads are disabled."
           : `Private local storage under DATA_ROOT. Temporary previews and exports expire after ${Math.round(
               (session?.limits.preview_ttl_seconds || 3600) / 60
-            )} minutes. Original files are preserved as raw bytes until you delete the dataset.`}
-      </section>
+            )} minutes. Original files stay untouched until deleted.`}
+      </div>
     </div>
+  );
+}
+
+export default function HomePage() {
+  return (
+    <Suspense fallback={<div className="p-8 text-xs text-ink-muted">Loading workspace...</div>}>
+      <HomeInner />
+    </Suspense>
   );
 }

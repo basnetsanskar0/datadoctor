@@ -2,13 +2,12 @@
 
 import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { useSearchParams, useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Activity,
   AlertTriangle,
   ArrowDown,
-  ArrowLeft,
   ArrowRight,
   ArrowUp,
   CheckCircle2,
@@ -36,19 +35,26 @@ import type {
 } from "@/lib/api/types";
 import { formatCellVisible, formatDateTime, formatScore } from "@/lib/formatting/format";
 import { StatusBadge } from "@/components/status-badge";
-import { DimensionChart } from "@/components/quality/score-chart";
+import { Panel, Skeleton } from "@/components/ui/primitives";
+import {
+  CompletenessHeatmap,
+  DimensionChart,
+  DistributionChart,
+  IssueBreakdownChart,
+} from "@/components/quality/score-chart";
 import { FindingCard } from "@/components/quality/finding-card";
 import { ReviewDiffTable } from "@/components/review/review-table";
 import {
   DataFlowEditor,
   buildPipelineGraphPayload,
 } from "@/components/pipeline/dataflow-editor";
+import { useToast } from "@/components/toast-provider";
 
 type TabId = "overview" | "import" | "issues" | "review" | "dataflow" | "versions" | "runs";
 
 const TABS: { id: TabId; label: string; icon: typeof Activity }[] = [
-  { id: "overview", label: "Overview", icon: CheckCircle2 },
-  { id: "import", label: "Import & Policy", icon: SlidersHorizontal },
+  { id: "overview", label: "Diagnostics", icon: CheckCircle2 },
+  { id: "import", label: "Explorer", icon: SlidersHorizontal },
   { id: "issues", label: "Issues", icon: AlertTriangle },
   { id: "review", label: "Review", icon: FileSpreadsheet },
   { id: "dataflow", label: "DataFlow", icon: Workflow },
@@ -68,6 +74,7 @@ function DatasetWorkspaceInner() {
   const id = searchParams.get("id") || "";
   const router = useRouter();
   const qc = useQueryClient();
+  const { notify } = useToast();
   const uploadInputRef = useRef<HTMLInputElement | null>(null);
 
   const initialTab = (searchParams.get("tab") as TabId) || "overview";
@@ -85,7 +92,7 @@ function DatasetWorkspaceInner() {
   const [sevFilter, setSevFilter] = useState("");
   const [colFilter, setColFilter] = useState("");
 
-  // Recipe / DataFlow draft (shared between Review list & DataFlow canvas)
+  // Recipe / DataFlow draft
   const [pipelineName, setPipelineName] = useState("Monthly orders");
   const [steps, setSteps] = useState<RecipeStep[]>([]);
   const [layout, setLayout] = useState<{ nodes: Record<string, { x: number; y: number }> }>({
@@ -182,10 +189,10 @@ function DatasetWorkspaceInner() {
   const { data: compareData } = useQuery({
     queryKey: ["compare", id, compareLeft, compareRight],
     queryFn: () => api.compareVersions(id, compareLeft, compareRight),
-    enabled: tab === "versions" && Boolean(compareLeft) && Boolean(compareRight) && compareLeft !== compareRight,
+    enabled:
+      tab === "versions" && Boolean(compareLeft) && Boolean(compareRight) && compareLeft !== compareRight,
   });
 
-  // Initialize policy draft once profile or latest policy loads for the active version
   useEffect(() => {
     if (!activeVersion || !profile) return;
     const key = `${activeVersion.id}:${latestPolicy?.id || "none"}`;
@@ -232,6 +239,7 @@ function DatasetWorkspaceInner() {
 
   async function refreshAll() {
     await qc.invalidateQueries({ queryKey: ["dataset", id] });
+    await qc.invalidateQueries({ queryKey: ["datasets"] });
     if (activeVersion) {
       await qc.invalidateQueries({ queryKey: ["version-scans", activeVersion.id] });
     }
@@ -255,6 +263,7 @@ function DatasetWorkspaceInner() {
       }
       setPolicyDraft(draft);
       setBannerInfo("Loaded bundled orders.csv policy. Review and click Confirm & scan.");
+      notify("info", "Loaded bundled orders policy", "Review rules then click Confirm & scan.");
     } catch (e) {
       setBannerError(e instanceof Error ? e.message : "Could not load sample policy");
     }
@@ -265,7 +274,7 @@ function DatasetWorkspaceInner() {
     setBannerError(null);
     setBannerInfo(null);
     setDriftBlock(null);
-    setBusy("Saving policy revision and running scan...");
+    setBusy("Saving policy revision and evaluating rules...");
     try {
       const columns = activeVersion.schema.columns;
       const required = columns.filter((c) => policyDraft[c]?.required);
@@ -297,6 +306,7 @@ function DatasetWorkspaceInner() {
         setBannerError(run.error_message || `Scan failed (${run.error_code}).`);
       } else {
         setBannerInfo(`Policy r${pol.revision} confirmed and scan finished.`);
+        notify("success", `Policy r${pol.revision} scanned`, "Diagnostic report updated.");
         await refreshAll();
         switchTab("overview");
       }
@@ -314,7 +324,6 @@ function DatasetWorkspaceInner() {
         return m ? Math.max(max, Number(m[1])) : max;
       }, 0) + 1;
     const step = { ...s.step, id: `s${nextNum}` } as RecipeStep;
-    // Avoid exact duplicate of same op+column+mapping
     const exists = steps.some((st) => {
       if (st.op !== step.op) return false;
       if (st.op === "dedupe_exact") return true;
@@ -325,16 +334,17 @@ function DatasetWorkspaceInner() {
       return false;
     });
     if (exists) {
-      setBannerInfo("That step is already in your recipe draft.");
+      notify("info", "Step already in recipe", s.label);
       return;
     }
     updateSteps([...steps, step]);
     setBannerInfo(`Added "${s.label}" to your recipe (${steps.length + 1} steps).`);
+    notify("success", "Added step to fix recipe", s.label);
   }
 
   async function savePipelineRevision(useGraph: boolean): Promise<string> {
     if (!latestPolicy) {
-      throw new Error("Confirm a rule policy in the Import & Policy tab before saving a pipeline.");
+      throw new Error("Confirm a rule policy in Explorer & Policy before saving a pipeline.");
     }
     let pipelineId = dataset?.pipelines.find((p) => p.name === pipelineName.trim())?.id;
     if (!pipelineId) {
@@ -375,6 +385,7 @@ function DatasetWorkspaceInner() {
         setDriftBlock(run.error_detail as unknown as SchemaDiff);
         setActivePreviewId(null);
         setBannerError(run.error_message || "Preview blocked by schema drift. No output published.");
+        notify("warning", "Blocked by SCHEMA_DRIFT", "Review column diff before updating recipe.");
         switchTab("review");
       } else if (run.state !== "succeeded" || !run.result_preview_id) {
         setBannerError(run.error_message || `Preview failed (${run.error_code}).`);
@@ -382,6 +393,7 @@ function DatasetWorkspaceInner() {
         setActivePreviewId(run.result_preview_id);
         setPreviewStale(false);
         setBannerInfo("Preview ready. Inspect every change before approving.");
+        notify("success", "Preview ready", "Inspect before/after diff prior to publishing.");
         switchTab("review");
       }
     } catch (e) {
@@ -398,6 +410,7 @@ function DatasetWorkspaceInner() {
     try {
       const revId = await savePipelineRevision(true);
       setBannerInfo(`Saved immutable pipeline revision (${revId.slice(0, 8)}).`);
+      notify("success", "Pipeline revision saved", `Immutable revision ${revId.slice(0, 8)}`);
     } catch (e) {
       setBannerError(e instanceof ApiError ? `${e.code}: ${e.message}` : (e as Error).message);
     } finally {
@@ -432,6 +445,7 @@ function DatasetWorkspaceInner() {
       await refetchPreview();
       await refreshAll();
       setBannerInfo("Approved and published a new immutable version.");
+      notify("success", "Version published", "Cleaned snapshot is now the dataset head.");
     } catch (e) {
       setBannerError(e instanceof ApiError ? `${e.code}: ${e.message}` : (e as Error).message);
     } finally {
@@ -456,6 +470,7 @@ function DatasetWorkspaceInner() {
       setBannerInfo(
         `Ingested ${sample}.csv as a new version. Replay your saved recipe from the DataFlow tab.`
       );
+      notify("success", `Ingested ${sample}.csv`, "Ready to replay in DataFlow.");
     } catch (e) {
       setBannerError(e instanceof Error ? e.message : "Ingest failed");
     } finally {
@@ -477,6 +492,7 @@ function DatasetWorkspaceInner() {
       setReplayVersionId(run.result_version_id);
       await qc.invalidateQueries({ queryKey: ["dataset", id] });
       setBannerInfo(`Uploaded ${file.name} as a new version.`);
+      notify("success", `Uploaded ${file.name}`, "New immutable version created.");
     } catch (e) {
       setBannerError(e instanceof ApiError ? `${e.code}: ${e.message}` : (e as Error).message);
     } finally {
@@ -497,6 +513,7 @@ function DatasetWorkspaceInner() {
       if (run.state !== "succeeded") {
         throw new Error(run.error_message || "Export failed");
       }
+      notify("success", `Export ready (${format})`, "Download started.");
       window.location.href = `/api/v1/exports/${export_id}/download`;
     } catch (e) {
       setBannerError(e instanceof Error ? e.message : "Export failed");
@@ -514,6 +531,7 @@ function DatasetWorkspaceInner() {
       setSelectedVersionId(v.id);
       await refreshAll();
       setBannerInfo(`Restored as new head v${v.sequence}. Previous versions remain intact.`);
+      notify("success", `Restored as v${v.sequence}`, "Full lineage preserved.");
     } catch (e) {
       setBannerError(e instanceof ApiError ? `${e.code}: ${e.message}` : (e as Error).message);
     } finally {
@@ -522,11 +540,20 @@ function DatasetWorkspaceInner() {
   }
 
   if (isLoading) {
-    return <div className="p-8 text-sm text-slate-500">Loading dataset workspace...</div>;
+    return (
+      <div className="space-y-4">
+        <Skeleton className="h-8 w-64" />
+        <Skeleton className="h-10 w-full" />
+        <div className="grid gap-4 lg:grid-cols-12">
+          <Skeleton className="lg:col-span-4 h-48" />
+          <Skeleton className="lg:col-span-8 h-48" />
+        </div>
+      </div>
+    );
   }
   if (!dataset) {
     return (
-      <div className="rounded-xl border border-rose-200 bg-rose-50 p-6 text-sm text-rose-800">
+      <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-6 text-sm text-rose-300">
         Dataset not found.
       </div>
     );
@@ -536,36 +563,39 @@ function DatasetWorkspaceInner() {
 
   return (
     <div className="space-y-5">
-      {/* Header */}
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <div className="space-y-1">
-          <Link
-            href="/"
-            className="inline-flex items-center gap-1 text-xs font-medium text-slate-500 hover:text-slate-900"
-          >
-            <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
-            All datasets
-          </Link>
-          <div className="flex flex-wrap items-center gap-3">
-            <h1 className="text-2xl font-semibold tracking-tight text-slate-900">{dataset.name}</h1>
-            {activeVersion && (
-              <select
-                aria-label="Select dataset version"
-                value={activeVersion.id}
-                onChange={(e) => {
-                  setSelectedVersionId(e.target.value);
-                  setRowsCursor(0);
-                }}
-                className="rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-800 tabular-nums"
-              >
-                {dataset.versions.map((v) => (
-                  <option key={v.id} value={v.id}>
-                    v{v.sequence} · {v.kind} · {v.row_count} rows{v.is_current ? " (head)" : ""}
-                  </option>
-                ))}
-              </select>
-            )}
-          </div>
+      {/* Contextual Header */}
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div className="flex flex-wrap items-center gap-3 min-w-0">
+          <h1 className="truncate text-xl font-semibold tracking-[-0.025em] text-ink-primary">
+            {dataset.name}
+          </h1>
+          {activeVersion && (
+            <select
+              aria-label="Select dataset version"
+              value={activeVersion.id}
+              onChange={(e) => {
+                setSelectedVersionId(e.target.value);
+                setRowsCursor(0);
+              }}
+              className="rounded-md border border-line-strong bg-surface px-2.5 py-1 font-mono text-xs text-ink-primary tabular-nums focus:border-brand focus:outline-none"
+            >
+              {dataset.versions.map((v) => (
+                <option key={v.id} value={v.id}>
+                  v{v.sequence} · {v.kind} · {v.row_count} rows{v.is_current ? " (head)" : ""}
+                </option>
+              ))}
+            </select>
+          )}
+          {scanDetail && (
+            <StatusBadge
+              status={scanDetail.needs_review ? "needs_review" : "clean"}
+              label={
+                scanDetail.needs_review
+                  ? `${scanDetail.issue_count} open issue${scanDetail.issue_count === 1 ? "" : "s"}`
+                  : "Healthy"
+              }
+            />
+          )}
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -573,17 +603,17 @@ function DatasetWorkspaceInner() {
             type="button"
             disabled={Boolean(busy)}
             onClick={() => handleIngestNextSample("orders_feb")}
-            className="rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+            className="rounded-md border border-line-strong bg-surface px-2.5 py-1.5 text-xs font-medium text-ink-secondary transition-colors hover:bg-elevated hover:text-ink-primary disabled:opacity-50"
           >
-            + Load Feb sample
+            + Feb sample
           </button>
           <button
             type="button"
             disabled={Boolean(busy)}
             onClick={() => handleIngestNextSample("orders_drift")}
-            className="rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+            className="rounded-md border border-line-strong bg-surface px-2.5 py-1.5 text-xs font-medium text-ink-secondary transition-colors hover:bg-elevated hover:text-ink-primary disabled:opacity-50"
           >
-            + Load March (drift)
+            + March (drift)
           </button>
           {session?.uploads_enabled !== false && (
             <>
@@ -602,9 +632,9 @@ function DatasetWorkspaceInner() {
                 type="button"
                 disabled={Boolean(busy)}
                 onClick={() => uploadInputRef.current?.click()}
-                className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-800 hover:bg-slate-50 disabled:opacity-50"
+                className="inline-flex items-center gap-1.5 rounded-md bg-elevated border border-line-strong px-3 py-1.5 text-xs font-medium text-ink-primary transition-colors hover:border-brand/50 disabled:opacity-50"
               >
-                <Upload className="h-3.5 w-3.5" aria-hidden="true" />
+                <Upload className="h-3.5 w-3.5 text-brand" aria-hidden="true" />
                 Upload next CSV
               </button>
             </>
@@ -612,9 +642,9 @@ function DatasetWorkspaceInner() {
         </div>
       </div>
 
-      {/* Tabs */}
-      <div className="border-b border-slate-200">
-        <nav className="-mb-px flex gap-1 overflow-x-auto" aria-label="Dataset sections">
+      {/* Minimal line-based tabs */}
+      <div className="border-b border-line">
+        <nav className="-mb-px flex flex-wrap gap-0.5" aria-label="Dataset sections">
           {TABS.map((t) => {
             const Icon = t.icon;
             const active = tab === t.id;
@@ -629,16 +659,25 @@ function DatasetWorkspaceInner() {
                 key={t.id}
                 type="button"
                 onClick={() => switchTab(t.id)}
-                className={`inline-flex shrink-0 items-center gap-1.5 border-b-2 px-3 py-2.5 text-sm font-medium transition-colors ${
+                className={`inline-flex shrink-0 items-center gap-1.5 border-b-2 px-2.5 py-2.5 text-xs font-medium transition-colors ${
                   active
-                    ? "border-accent-600 text-accent-700"
-                    : "border-transparent text-slate-600 hover:border-slate-300 hover:text-slate-900"
+                    ? "border-brand text-ink-primary"
+                    : "border-transparent text-ink-secondary hover:border-line-strong hover:text-ink-primary"
                 }`}
               >
-                <Icon className="h-4 w-4" aria-hidden="true" />
+                <Icon
+                  className={`h-3.5 w-3.5 ${active ? "text-brand" : "text-ink-muted"}`}
+                  aria-hidden="true"
+                />
                 {t.label}
                 {badge !== null && (
-                  <span className="ml-0.5 rounded-full bg-slate-100 px-1.5 py-0.2 text-xs tabular-nums text-slate-700">
+                  <span
+                    className={`ml-0.5 rounded-full px-1.5 py-0.2 font-mono text-[10px] tabular-nums ${
+                      active
+                        ? "bg-brand-muted text-brand"
+                        : "bg-elevated text-ink-secondary"
+                    }`}
+                  >
                     {badge}
                   </span>
                 )}
@@ -648,198 +687,294 @@ function DatasetWorkspaceInner() {
         </nav>
       </div>
 
+      {/* Inline status banners */}
       {busy && (
         <div
           role="status"
-          className="flex items-center gap-2 rounded-lg border border-sky-200 bg-sky-50 px-4 py-2.5 text-sm text-sky-800"
+          className="flex items-center gap-2 rounded-lg border border-sky-500/30 bg-sky-500/10 px-4 py-2.5 text-xs text-sky-300"
         >
-          <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+          <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
           {busy}
         </div>
       )}
       {bannerError && (
         <div
           role="alert"
-          className="rounded-lg border border-rose-200 bg-rose-50 px-4 py-2.5 text-sm text-rose-800"
+          className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-4 py-2.5 text-xs text-rose-300"
         >
           {bannerError}
         </div>
       )}
       {bannerInfo && (
-        <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-sm text-emerald-800">
+        <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-4 py-2.5 text-xs text-emerald-300">
           {bannerInfo}
         </div>
       )}
 
       {!activeVersion ? (
-        <div className="rounded-xl border border-dashed border-slate-300 bg-white p-8 text-center text-sm text-slate-600">
+        <Panel className="p-8 text-center text-xs text-ink-muted">
           No valid version has been ingested for this dataset yet. Check the Runs tab for ingest
           errors, or upload a valid UTF-8 CSV above.
-        </div>
+        </Panel>
       ) : (
         <>
-          {/* OVERVIEW */}
+          {/* DIAGNOSTICS (OVERVIEW) */}
           {tab === "overview" && (
-            <div className="space-y-6">
+            <div className="space-y-5">
               {!scanDetail ? (
-                <div className="rounded-xl border border-amber-200 bg-amber-50 p-6 flex flex-wrap items-center justify-between gap-4">
+                <Panel className="border-amber-500/30 bg-amber-500/5 p-5 flex flex-wrap items-center justify-between gap-4">
                   <div>
-                    <h2 className="text-base font-semibold text-amber-900">
+                    <h2 className="text-sm font-semibold text-amber-300">
                       Confirm rules before scoring
                     </h2>
-                    <p className="text-sm text-amber-800 mt-0.5">
-                      DataDoctor only measures rules you explicitly accept. Inspect the parsed rows
-                      and confirm your policy first.
+                    <p className="text-xs text-ink-secondary mt-1">
+                      DataDoctor only evaluates rules you explicitly accept. Inspect the parsed
+                      records and confirm your policy first.
                     </p>
                   </div>
                   <button
                     type="button"
                     onClick={() => switchTab("import")}
-                    className="rounded-lg bg-accent-600 px-4 py-2 text-sm font-medium text-white hover:bg-accent-700"
+                    className="rounded-md bg-brand px-3.5 py-2 text-xs font-semibold text-brand-ink hover:bg-brand-strong"
                   >
-                    Review import &amp; policy
+                    Open Explorer &amp; Policy
                   </button>
-                </div>
+                </Panel>
               ) : (
                 <>
-                  <div className="grid gap-4 lg:grid-cols-3">
-                    <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm flex flex-col justify-between">
-                      <div className="flex items-start justify-between">
+                  {/* Asymmetrical Health Header */}
+                  <div className="grid gap-4 lg:grid-cols-12">
+                    <Panel className="lg:col-span-4 p-5 flex flex-col justify-between bg-tech-grid">
+                      <div className="flex items-start justify-between gap-2">
                         <div>
-                          <div className="text-xs font-medium uppercase tracking-wider text-slate-500">
-                            Quality score
+                          <div className="text-[11px] font-medium uppercase tracking-wider text-ink-muted">
+                            Dataset Health Score
                           </div>
-                          <div className="mt-1 text-4xl font-semibold tabular-nums text-slate-900">
-                            {formatScore(scanDetail.score)}
+                          <div className="mt-1.5 flex items-baseline gap-2">
+                            <span className="text-5xl font-semibold tracking-[-0.04em] tabular-nums text-ink-primary">
+                              {formatScore(scanDetail.score)}
+                            </span>
+                            <span className="font-mono text-xs text-ink-muted">/ 100</span>
                           </div>
                         </div>
                         <StatusBadge status={scanDetail.needs_review ? "needs_review" : "clean"} />
                       </div>
-                      <div className="mt-4 space-y-1 text-xs text-slate-600">
-                        <div className="tabular-nums">
-                          {scanDetail.rows_count} records · {scanDetail.issue_count} open issue
-                          {scanDetail.issue_count === 1 ? "" : "s"} · coverage{" "}
-                          {scanDetail.score_summary.coverage_assessed} of{" "}
-                          {scanDetail.score_summary.coverage_total} dimensions
+                      <div className="mt-5 space-y-2 border-t border-line pt-3.5 text-xs">
+                        <div className="flex items-center justify-between font-mono text-[11px] text-ink-secondary tabular-nums">
+                          <span>{scanDetail.rows_count} records</span>
+                          <span>{scanDetail.issue_count} open issues</span>
+                          <span>
+                            {scanDetail.score_summary.coverage_assessed}/
+                            {scanDetail.score_summary.coverage_total} dims
+                          </span>
                         </div>
-                        <p className="text-slate-500">
+                        <p className="text-[11px] text-ink-muted leading-relaxed">
                           Unweighted mean of assessed rule dimensions. Never infer factual accuracy
                           from a high score.
                         </p>
                       </div>
-                    </div>
+                    </Panel>
 
-                    <div className="lg:col-span-2 rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
-                      <h2 className="text-sm font-semibold text-slate-900 mb-1">
-                        Dimension breakdown
-                      </h2>
+                    <Panel className="lg:col-span-8 p-5">
+                      <div className="flex items-center justify-between mb-1">
+                        <h2 className="text-xs font-semibold uppercase tracking-wider text-ink-muted">
+                          Dimension breakdown
+                        </h2>
+                        <span className="font-mono text-[11px] text-ink-muted">
+                          Policy rev · Engine v{scanDetail.engine_version}
+                        </span>
+                      </div>
                       <DimensionChart summary={scanDetail.score_summary} />
-                      <div className="mt-2 grid gap-2 sm:grid-cols-3 text-xs">
+                      <div className="mt-2 grid gap-2.5 sm:grid-cols-3 text-xs">
                         {["completeness", "validity", "uniqueness"].map((k) => {
                           const d = scanDetail.score_summary.dimensions[k];
                           if (!d) return null;
                           return (
-                            <div key={k} className="rounded-lg border border-slate-100 bg-slate-50 p-2.5">
-                              <div className="flex items-center justify-between font-medium text-slate-800 capitalize">
+                            <div
+                              key={k}
+                              className="rounded-lg border border-line bg-canvas/50 p-2.5"
+                            >
+                              <div className="flex items-center justify-between font-medium text-ink-primary capitalize">
                                 <span>{d.name}</span>
-                                <span className="tabular-nums">
-                                  {d.status === "assessed" ? `${d.passed}/${d.eligible}` : "Not assessed"}
+                                <span className="font-mono text-[11px] text-brand tabular-nums">
+                                  {d.status === "assessed" ? `${d.passed}/${d.eligible}` : "N/A"}
                                 </span>
                               </div>
-                              <p className="mt-1 text-[11px] text-slate-500">{d.definition}</p>
+                              <p className="mt-1 text-[11px] text-ink-muted">{d.definition}</p>
                             </div>
                           );
                         })}
                       </div>
-                    </div>
+                    </Panel>
                   </div>
 
-                  {scanDetail.needs_review && (
-                    <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 px-5 py-3.5 text-sm text-amber-900">
-                      <span>
-                        <strong>{scanDetail.issue_count} record issue(s)</strong> still need human
-                        review. Inspect evidence and pick approved fixes.
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => switchTab("issues")}
-                        className="inline-flex items-center gap-1 rounded-md bg-white border border-amber-300 px-3 py-1.5 text-xs font-medium text-amber-900 hover:bg-amber-100"
-                      >
-                        Open issues
-                        <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
-                      </button>
-                    </div>
-                  )}
+                  {/* Action callout + Issue Severity Breakdown */}
+                  <div className="grid gap-4 lg:grid-cols-12">
+                    <Panel className="lg:col-span-7 p-5 space-y-2">
+                      <div className="flex items-center justify-between">
+                        <h2 className="text-xs font-semibold uppercase tracking-wider text-ink-muted">
+                          Issue severity &amp; rule breakdown
+                        </h2>
+                        <button
+                          type="button"
+                          onClick={() => switchTab("issues")}
+                          className="inline-flex items-center gap-1 text-xs font-medium text-brand hover:underline"
+                        >
+                          Explore all findings
+                          <ArrowRight className="h-3 w-3" />
+                        </button>
+                      </div>
+                      <IssueBreakdownChart findings={scanDetail.findings} />
+                    </Panel>
+
+                    <Panel className="lg:col-span-5 p-5 flex flex-col justify-between">
+                      <div className="space-y-2">
+                        <h2 className="text-xs font-semibold uppercase tracking-wider text-ink-muted">
+                          Diagnostic summary
+                        </h2>
+                        {scanDetail.needs_review ? (
+                          <p className="text-xs text-ink-secondary leading-relaxed">
+                            <strong className="text-amber-300">
+                              {scanDetail.issue_count} record issue(s)
+                            </strong>{" "}
+                            across {scanDetail.findings.length} rule group(s) require human review.
+                            Inspect exact failing values and add safe deterministic fixes to a
+                            previewable recipe.
+                          </p>
+                        ) : (
+                          <p className="text-xs text-emerald-300 leading-relaxed">
+                            All assessed policy checks passed with zero open findings. You can
+                            export this snapshot or save the recipe in DataFlow.
+                          </p>
+                        )}
+                      </div>
+                      <div className="mt-4 flex flex-wrap gap-2">
+                        <button
+                          type="button"
+                          onClick={() => switchTab("issues")}
+                          className="inline-flex items-center gap-1.5 rounded-md bg-brand px-3 py-1.5 text-xs font-semibold text-brand-ink hover:bg-brand-strong"
+                        >
+                          Inspect issues
+                          <ArrowRight className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => switchTab("versions")}
+                          className="inline-flex items-center gap-1.5 rounded-md border border-line-strong bg-elevated px-3 py-1.5 text-xs font-medium text-ink-primary hover:border-brand/50"
+                        >
+                          <Download className="h-3.5 w-3.5 text-ink-secondary" />
+                          Export snapshot
+                        </button>
+                      </div>
+                    </Panel>
+                  </div>
                 </>
               )}
 
+              {/* Data Visualizations: Completeness Heatmap + Distribution Explorer */}
               {profile && (
-                <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm space-y-3">
-                  <div className="flex items-center justify-between">
-                    <h2 className="text-sm font-semibold text-slate-900">Column profiles</h2>
-                    <span className="text-xs text-slate-500 tabular-nums">
-                      Full scan · {profile.row_count} rows · {profile.column_count} columns
-                    </span>
+                <>
+                  <div className="grid gap-4 lg:grid-cols-12">
+                    <Panel className="lg:col-span-6 p-5 space-y-2">
+                      <div className="flex items-center justify-between">
+                        <h2 className="text-xs font-semibold uppercase tracking-wider text-ink-muted">
+                          Column completeness &amp; missing-value matrix
+                        </h2>
+                        <span className="font-mono text-[11px] text-ink-muted tabular-nums">
+                          {profile.column_count} cols
+                        </span>
+                      </div>
+                      <CompletenessHeatmap profile={profile} />
+                    </Panel>
+
+                    <Panel className="lg:col-span-6 p-5 space-y-2">
+                      <h2 className="text-xs font-semibold uppercase tracking-wider text-ink-muted">
+                        Column distribution explorer
+                      </h2>
+                      <DistributionChart profile={profile} />
+                    </Panel>
                   </div>
-                  <div className="overflow-x-auto">
-                    <table className="min-w-full divide-y divide-slate-200 text-xs">
-                      <thead className="bg-slate-50 text-left font-medium text-slate-500">
-                        <tr>
-                          <th className="px-3 py-2">Column</th>
-                          <th className="px-3 py-2">Inferred type</th>
-                          <th className="px-3 py-2 text-right">Present</th>
-                          <th className="px-3 py-2 text-right">Missing</th>
-                          <th className="px-3 py-2 text-right">Distinct</th>
-                          <th className="px-3 py-2">Stats / Top values</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-slate-100">
-                        {profile.columns.map((cp) => (
-                          <tr key={cp.name}>
-                            <td className="px-3 py-2 font-mono font-semibold text-slate-800">
-                              {cp.name}
-                            </td>
-                            <td className="px-3 py-2 text-slate-600">
-                              <span className="font-mono">{cp.candidate_type}</span>{" "}
-                              <span className="text-slate-400 tabular-nums">
-                                ({Math.round(cp.type_confidence * 100)}%)
-                              </span>
-                            </td>
-                            <td className="px-3 py-2 text-right tabular-nums">{cp.present_count}</td>
-                            <td className="px-3 py-2 text-right tabular-nums">{cp.missing_count}</td>
-                            <td className="px-3 py-2 text-right tabular-nums">{cp.distinct_count}</td>
-                            <td className="px-3 py-2 font-mono text-slate-600">
-                              {cp.numeric_stats
-                                ? `min ${cp.numeric_stats.min} · med ${cp.numeric_stats.median} · max ${cp.numeric_stats.max}`
-                                : cp.top_categories
-                                    .slice(0, 3)
-                                    .map((tc) => `${formatCellVisible(tc.value)} (${tc.count})`)
-                                    .join(", ")}
-                            </td>
+
+                  {/* Column Profiles Telemetry Table */}
+                  <Panel className="overflow-hidden">
+                    <div className="flex items-center justify-between border-b border-line px-5 py-3">
+                      <h2 className="text-xs font-semibold uppercase tracking-wider text-ink-muted">
+                        Column profile statistics
+                      </h2>
+                      <span className="font-mono text-[11px] text-ink-muted tabular-nums">
+                        Full scan · {profile.row_count.toLocaleString()} rows · {profile.column_count}{" "}
+                        columns
+                      </span>
+                    </div>
+                    <div className="overflow-x-auto">
+                      <table className="min-w-full divide-y divide-line text-xs">
+                        <thead className="bg-sidebar text-left text-[11px] font-medium uppercase tracking-wider text-ink-muted">
+                          <tr>
+                            <th className="px-4 py-2.5">Column</th>
+                            <th className="px-3 py-2.5">Candidate Type</th>
+                            <th className="px-3 py-2.5 text-right">Present</th>
+                            <th className="px-3 py-2.5 text-right">Missing</th>
+                            <th className="px-3 py-2.5 text-right">Distinct</th>
+                            <th className="px-4 py-2.5">Range / Top Values</th>
                           </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                </div>
+                        </thead>
+                        <tbody className="divide-y divide-line">
+                          {profile.columns.map((cp) => (
+                            <tr key={cp.name} className="hover:bg-elevated/40">
+                              <td className="px-4 py-2.5 font-mono font-semibold text-ink-primary">
+                                {cp.name}
+                              </td>
+                              <td className="px-3 py-2.5">
+                                <span className="rounded bg-elevated px-1.5 py-0.5 font-mono text-[11px] text-brand">
+                                  {cp.candidate_type}
+                                </span>{" "}
+                                <span className="font-mono text-[11px] text-ink-muted tabular-nums">
+                                  {Math.round(cp.type_confidence * 100)}%
+                                </span>
+                              </td>
+                              <td className="px-3 py-2.5 text-right font-mono tabular-nums text-ink-secondary">
+                                {cp.present_count.toLocaleString()}
+                              </td>
+                              <td
+                                className={`px-3 py-2.5 text-right font-mono tabular-nums ${
+                                  cp.missing_count > 0 ? "text-amber-400 font-semibold" : "text-ink-muted"
+                                }`}
+                              >
+                                {cp.missing_count.toLocaleString()}
+                              </td>
+                              <td className="px-3 py-2.5 text-right font-mono tabular-nums text-ink-secondary">
+                                {cp.distinct_count.toLocaleString()}
+                              </td>
+                              <td className="px-4 py-2.5 font-mono text-[11px] text-ink-secondary">
+                                {cp.numeric_stats
+                                  ? `min ${cp.numeric_stats.min} · med ${cp.numeric_stats.median} · max ${cp.numeric_stats.max}`
+                                  : cp.top_categories
+                                      .slice(0, 3)
+                                      .map((tc) => `${formatCellVisible(tc.value)} (${tc.count})`)
+                                      .join(", ")}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </Panel>
+                </>
               )}
             </div>
           )}
 
-          {/* IMPORT & POLICY */}
+          {/* EXPLORER & POLICY */}
           {tab === "import" && (
-            <div className="space-y-6">
-              <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm space-y-4">
+            <div className="space-y-5">
+              <Panel className="p-5 space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div>
-                    <h2 className="text-base font-semibold text-slate-900">
-                      Confirm rule policy
-                    </h2>
-                    <p className="text-xs text-slate-500">
-                      All values were parsed as raw strings (encoding:{" "}
-                      <code>{activeVersion.schema.encoding || "utf-8"}</code>, delimiter:{" "}
-                      <code>{activeVersion.schema.delimiter || ","}</code>, rows:{" "}
-                      {activeVersion.row_count}). Leading zeros and whitespace are preserved.
+                    <h2 className="text-sm font-semibold text-ink-primary">Confirm rule policy</h2>
+                    <p className="text-xs text-ink-muted mt-0.5">
+                      Raw string ingestion (<code className="font-mono">{activeVersion.schema.encoding || "utf-8"}</code>,
+                      delimiter <code className="font-mono">{activeVersion.schema.delimiter || ","}</code>,{" "}
+                      {activeVersion.row_count} rows). Leading zeros and whitespace are preserved.
                     </p>
                   </div>
                   <div className="flex flex-wrap gap-2">
@@ -848,7 +983,7 @@ function DatasetWorkspaceInner() {
                       <button
                         type="button"
                         onClick={handleLoadBundledPolicy}
-                        className="rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                        className="rounded-md border border-line-strong bg-elevated px-3 py-1.5 text-xs font-medium text-ink-primary hover:border-brand/50"
                       >
                         Load bundled orders policy
                       </button>
@@ -857,7 +992,7 @@ function DatasetWorkspaceInner() {
                       type="button"
                       disabled={Boolean(busy)}
                       onClick={handleConfirmPolicyAndScan}
-                      className="inline-flex items-center gap-1.5 rounded-md bg-accent-600 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-accent-700 disabled:opacity-50"
+                      className="inline-flex items-center gap-1.5 rounded-md bg-brand px-3.5 py-1.5 text-xs font-semibold text-brand-ink hover:bg-brand-strong disabled:opacity-50"
                     >
                       <Play className="h-3.5 w-3.5" aria-hidden="true" />
                       Confirm policy &amp; run scan
@@ -865,18 +1000,18 @@ function DatasetWorkspaceInner() {
                   </div>
                 </div>
 
-                <div className="overflow-x-auto rounded-lg border border-slate-200">
-                  <table className="min-w-full divide-y divide-slate-200 text-xs">
-                    <thead className="bg-slate-50 text-left font-medium text-slate-500">
+                <div className="overflow-x-auto rounded-lg border border-line bg-canvas/40">
+                  <table className="min-w-full divide-y divide-line text-xs">
+                    <thead className="bg-sidebar text-left text-[11px] font-medium uppercase tracking-wider text-ink-muted">
                       <tr>
-                        <th className="px-3 py-2">Column</th>
-                        <th className="px-3 py-2 text-center">Required</th>
-                        <th className="px-3 py-2 text-center">Key</th>
-                        <th className="px-3 py-2">Value rule</th>
-                        <th className="px-3 py-2">Allowed values (for one_of)</th>
+                        <th className="px-3.5 py-2.5">Column</th>
+                        <th className="px-3 py-2.5 text-center">Required</th>
+                        <th className="px-3 py-2.5 text-center">Key</th>
+                        <th className="px-3 py-2.5">Value Rule</th>
+                        <th className="px-3.5 py-2.5">Allowed Values (one_of)</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-slate-100">
+                    <tbody className="divide-y divide-line">
                       {columns.map((col) => {
                         const d = policyDraft[col] || {
                           required: true,
@@ -885,13 +1020,16 @@ function DatasetWorkspaceInner() {
                           oneOfText: "",
                         };
                         return (
-                          <tr key={col}>
-                            <td className="px-3 py-2 font-mono font-semibold text-slate-800">{col}</td>
-                            <td className="px-3 py-2 text-center">
+                          <tr key={col} className="hover:bg-elevated/30">
+                            <td className="px-3.5 py-2.5 font-mono font-semibold text-ink-primary">
+                              {col}
+                            </td>
+                            <td className="px-3 py-2.5 text-center">
                               <input
                                 type="checkbox"
                                 aria-label={`${col} required`}
                                 checked={d.required}
+                                className="accent-teal-400"
                                 onChange={(e) =>
                                   setPolicyDraft({
                                     ...policyDraft,
@@ -900,11 +1038,12 @@ function DatasetWorkspaceInner() {
                                 }
                               />
                             </td>
-                            <td className="px-3 py-2 text-center">
+                            <td className="px-3 py-2.5 text-center">
                               <input
                                 type="checkbox"
                                 aria-label={`${col} key`}
                                 checked={d.key}
+                                className="accent-teal-400"
                                 onChange={(e) =>
                                   setPolicyDraft({
                                     ...policyDraft,
@@ -913,7 +1052,7 @@ function DatasetWorkspaceInner() {
                                 }
                               />
                             </td>
-                            <td className="px-3 py-2">
+                            <td className="px-3 py-2.5">
                               <select
                                 aria-label={`${col} value rule`}
                                 value={d.ruleKind}
@@ -926,7 +1065,7 @@ function DatasetWorkspaceInner() {
                                     },
                                   })
                                 }
-                                className="rounded border border-slate-300 bg-white px-2 py-1 text-xs"
+                                className="rounded-md border border-line-strong bg-surface px-2.5 py-1 text-xs text-ink-primary focus:border-brand focus:outline-none"
                               >
                                 <option value="none">None (text / key only)</option>
                                 <option value="iso_date">Strict ISO date (YYYY-MM-DD)</option>
@@ -934,7 +1073,7 @@ function DatasetWorkspaceInner() {
                                 <option value="one_of">Exact category list (one_of)</option>
                               </select>
                             </td>
-                            <td className="px-3 py-2">
+                            <td className="px-3.5 py-2.5 min-w-[210px]">
                               <input
                                 type="text"
                                 disabled={d.ruleKind !== "one_of"}
@@ -946,7 +1085,7 @@ function DatasetWorkspaceInner() {
                                     [col]: { ...d, oneOfText: e.target.value },
                                   })
                                 }
-                                className="w-full rounded border border-slate-300 px-2 py-1 text-xs font-mono disabled:bg-slate-100"
+                                className="w-full rounded-md border border-line-strong bg-surface px-2.5 py-1 text-xs font-mono text-ink-primary placeholder:text-ink-muted disabled:opacity-40 focus:border-brand focus:outline-none"
                               />
                             </td>
                           </tr>
@@ -955,46 +1094,55 @@ function DatasetWorkspaceInner() {
                     </tbody>
                   </table>
                 </div>
-              </div>
+              </Panel>
 
-              <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm space-y-3">
-                <div className="flex items-center justify-between">
-                  <h2 className="text-sm font-semibold text-slate-900">
-                    Parsed records preview (server-side paged)
+              <Panel className="overflow-hidden">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-5 py-3">
+                  <h2 className="text-xs font-semibold uppercase tracking-wider text-ink-muted">
+                    Data Explorer (server-side paged)
                   </h2>
-                  <span className="text-xs text-slate-500 tabular-nums">
-                    Spaces are shown as <code>·</code> to make whitespace visible.
+                  <span className="font-mono text-[11px] text-ink-muted">
+                    Spaces rendered as <code>·</code> to expose padding
                   </span>
                 </div>
-                <div className="overflow-x-auto rounded-lg border border-slate-200">
-                  <table className="min-w-full divide-y divide-slate-200 text-xs font-mono">
-                    <thead className="bg-slate-50 text-left text-slate-500">
+                <div className="overflow-x-auto">
+                  <table className="min-w-full divide-y divide-line text-xs font-mono">
+                    <thead className="bg-sidebar text-left text-[11px] text-ink-muted">
                       <tr>
-                        <th className="px-3 py-2">#</th>
+                        <th className="px-3.5 py-2.5">#</th>
                         {columns.map((c) => (
-                          <th key={c} className="px-3 py-2">
+                          <th key={c} className="px-3.5 py-2.5">
                             {c}
                           </th>
                         ))}
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-slate-100">
+                    <tbody className="divide-y divide-line">
                       {(rowsPage?.rows || []).map((row) => (
-                        <tr key={row.record_id}>
-                          <td className="px-3 py-2 text-slate-400 tabular-nums">{row.record_id}</td>
-                          {columns.map((c) => (
-                            <td key={c} className="px-3 py-2 text-slate-800 whitespace-pre-wrap">
-                              {formatCellVisible(row.values[c])}
-                            </td>
-                          ))}
+                        <tr key={row.record_id} className="hover:bg-elevated/40">
+                          <td className="px-3.5 py-2 text-ink-muted tabular-nums">{row.record_id}</td>
+                          {columns.map((c) => {
+                            const val = row.values[c];
+                            const empty = val === "" || val === null || val === undefined;
+                            return (
+                              <td
+                                key={c}
+                                className={`px-3.5 py-2 whitespace-pre-wrap ${
+                                  empty ? "text-amber-400/80 italic" : "text-ink-primary"
+                                }`}
+                              >
+                                {formatCellVisible(val)}
+                              </td>
+                            );
+                          })}
                         </tr>
                       ))}
                     </tbody>
                   </table>
                 </div>
                 {rowsPage && rowsPage.total > 20 && (
-                  <div className="flex items-center justify-between text-xs text-slate-600">
-                    <span className="tabular-nums">
+                  <div className="flex items-center justify-between border-t border-line bg-sidebar px-4 py-2.5 text-xs text-ink-secondary">
+                    <span className="tabular-nums font-mono">
                       Showing {rowsCursor + 1}–{Math.min(rowsCursor + 20, rowsPage.total)} of{" "}
                       {rowsPage.total}
                     </span>
@@ -1003,7 +1151,7 @@ function DatasetWorkspaceInner() {
                         type="button"
                         disabled={rowsCursor === 0}
                         onClick={() => setRowsCursor(Math.max(0, rowsCursor - 20))}
-                        className="rounded border border-slate-200 px-2.5 py-1 disabled:opacity-40"
+                        className="rounded border border-line-strong bg-surface px-2.5 py-1 text-ink-primary disabled:opacity-40"
                       >
                         Previous
                       </button>
@@ -1013,43 +1161,43 @@ function DatasetWorkspaceInner() {
                         onClick={() =>
                           rowsPage.next_cursor !== null && setRowsCursor(rowsPage.next_cursor)
                         }
-                        className="rounded border border-slate-200 px-2.5 py-1 disabled:opacity-40"
+                        className="rounded border border-line-strong bg-surface px-2.5 py-1 text-ink-primary disabled:opacity-40"
                       >
                         Next
                       </button>
                     </div>
                   </div>
                 )}
-              </div>
+              </Panel>
             </div>
           )}
 
-          {/* ISSUES */}
+          {/* ISSUE REPORTS */}
           {tab === "issues" && (
             <div className="space-y-4">
               {!scanDetail ? (
-                <div className="rounded-xl border border-slate-200 bg-white p-6 text-sm text-slate-600">
-                  Run a scan from the Import &amp; Policy tab to inspect issues.
-                </div>
+                <Panel className="p-6 text-xs text-ink-secondary">
+                  Run a scan from <strong>Explorer &amp; Policy</strong> to inspect issues.
+                </Panel>
               ) : (
                 <>
-                  <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white p-4">
+                  <Panel className="flex flex-wrap items-center justify-between gap-3 p-3.5">
                     <div className="flex flex-wrap items-center gap-2">
                       <select
                         aria-label="Filter by severity"
                         value={sevFilter}
                         onChange={(e) => setSevFilter(e.target.value)}
-                        className="rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                        className="rounded-md border border-line-strong bg-canvas px-2.5 py-1.5 text-xs text-ink-primary focus:border-brand focus:outline-none"
                       >
                         <option value="">All severities</option>
-                        <option value="error">Error</option>
+                        <option value="error">Critical (Error)</option>
                         <option value="warning">Warning</option>
                       </select>
                       <select
                         aria-label="Filter by column"
                         value={colFilter}
                         onChange={(e) => setColFilter(e.target.value)}
-                        className="rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                        className="rounded-md border border-line-strong bg-canvas px-2.5 py-1.5 font-mono text-xs text-ink-primary focus:border-brand focus:outline-none"
                       >
                         <option value="">All columns</option>
                         {columns.map((c) => (
@@ -1058,21 +1206,24 @@ function DatasetWorkspaceInner() {
                           </option>
                         ))}
                       </select>
+                      <span className="font-mono text-[11px] text-ink-muted tabular-nums">
+                        {scanDetail.findings.length} finding group(s)
+                      </span>
                     </div>
                     <button
                       type="button"
                       onClick={() => switchTab("review")}
-                      className="inline-flex items-center gap-1.5 rounded-md bg-accent-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-accent-700"
+                      className="inline-flex items-center gap-1.5 rounded-md bg-brand px-3 py-1.5 text-xs font-semibold text-brand-ink hover:bg-brand-strong"
                     >
-                      Go to Review ({steps.length} step{steps.length === 1 ? "" : "s"})
+                      Go to Fix Review ({steps.length} step{steps.length === 1 ? "" : "s"})
                       <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
                     </button>
-                  </div>
+                  </Panel>
 
                   {scanDetail.findings.length === 0 ? (
-                    <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-6 text-center text-sm text-emerald-800">
+                    <Panel className="border-emerald-500/30 bg-emerald-500/10 p-6 text-center text-xs text-emerald-300">
                       No findings match the current filters.
-                    </div>
+                    </Panel>
                   ) : (
                     <div className="space-y-3">
                       {scanDetail.findings.map((f) => (
@@ -1090,48 +1241,44 @@ function DatasetWorkspaceInner() {
             </div>
           )}
 
-          {/* REVIEW */}
+          {/* FIX REVIEW */}
           {tab === "review" && (
             <div className="space-y-5">
               {driftBlock && (
                 <div
                   role="alert"
-                  className="rounded-xl border border-amber-300 bg-amber-50 p-5 space-y-3"
+                  className="rounded-xl border border-amber-500/35 bg-amber-500/10 p-5 space-y-3"
                 >
-                  <div className="flex items-center gap-2 text-amber-900 font-semibold">
-                    <ShieldAlert className="h-5 w-5" aria-hidden="true" />
+                  <div className="flex items-center gap-2 text-amber-300 font-semibold text-sm">
+                    <ShieldAlert className="h-4 w-4" aria-hidden="true" />
                     Blocked by SCHEMA_DRIFT — no output was published
                   </div>
-                  <p className="text-sm text-amber-800">{driftBlock.message}</p>
-                  <div className="grid gap-3 sm:grid-cols-2 rounded-lg border border-amber-200 bg-white p-3 text-xs">
+                  <p className="text-xs text-ink-secondary">{driftBlock.message}</p>
+                  <div className="grid gap-3 sm:grid-cols-2 rounded-lg border border-line bg-surface p-3 text-xs">
                     <div>
-                      <div className="font-semibold text-rose-700">Missing expected columns</div>
-                      <div className="mt-1 font-mono">
+                      <div className="font-semibold text-rose-400">Missing expected columns</div>
+                      <div className="mt-1 font-mono text-ink-primary">
                         {driftBlock.missing_columns.join(", ") || "None"}
                       </div>
                     </div>
                     <div>
-                      <div className="font-semibold text-amber-800">Unexpected new columns</div>
-                      <div className="mt-1 font-mono">
+                      <div className="font-semibold text-amber-300">Unexpected new columns</div>
+                      <div className="mt-1 font-mono text-ink-primary">
                         {driftBlock.added_columns.join(", ") || "None"}
                       </div>
                     </div>
                   </div>
-                  <p className="text-xs text-amber-800">
-                    Review whether a column was renamed or added, update your policy contract, and
-                    create a new pipeline revision before re-running.
-                  </p>
                 </div>
               )}
 
-              <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm space-y-4">
+              <Panel className="p-5 space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div>
-                    <h2 className="text-base font-semibold text-slate-900">
+                    <h2 className="text-sm font-semibold text-ink-primary">
                       Selected fixes (ordered recipe)
                     </h2>
-                    <p className="text-xs text-slate-500">
-                      Steps run in exact order. Editing any step invalidates prior previews.
+                    <p className="text-xs text-ink-muted">
+                      Steps execute strictly in order. Editing any step invalidates prior previews.
                     </p>
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
@@ -1140,14 +1287,14 @@ function DatasetWorkspaceInner() {
                       aria-label="Pipeline name"
                       value={pipelineName}
                       onChange={(e) => setPipelineName(e.target.value)}
-                      className="rounded-md border border-slate-300 px-2.5 py-1.5 text-xs"
+                      className="rounded-md border border-line-strong bg-canvas px-2.5 py-1.5 text-xs text-ink-primary focus:border-brand focus:outline-none"
                       placeholder="Recipe name"
                     />
                     <button
                       type="button"
                       disabled={Boolean(busy)}
                       onClick={() => handleGeneratePreview()}
-                      className="inline-flex items-center gap-1.5 rounded-md bg-accent-600 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-accent-700 disabled:opacity-50"
+                      className="inline-flex items-center gap-1.5 rounded-md bg-brand px-3.5 py-1.5 text-xs font-semibold text-brand-ink hover:bg-brand-strong disabled:opacity-50"
                     >
                       <Play className="h-3.5 w-3.5" aria-hidden="true" />
                       Generate preview
@@ -1156,21 +1303,21 @@ function DatasetWorkspaceInner() {
                 </div>
 
                 {steps.length === 0 ? (
-                  <p className="text-xs text-slate-500">
-                    No steps selected yet. Add suggested fixes from the Issues tab or configure
-                    steps in DataFlow.
+                  <p className="text-xs text-ink-muted">
+                    No steps selected yet. Add suggested fixes from Issue Reports or build a chain
+                    in DataFlow.
                   </p>
                 ) : (
-                  <ol className="divide-y divide-slate-100 rounded-lg border border-slate-200 text-xs">
+                  <ol className="divide-y divide-line rounded-lg border border-line bg-canvas/40 text-xs">
                     {steps.map((s, idx) => (
-                      <li key={s.id} className="flex items-center justify-between px-3 py-2">
+                      <li key={s.id} className="flex items-center justify-between px-3.5 py-2.5">
                         <div className="flex items-center gap-2.5">
-                          <span className="font-mono font-semibold text-slate-400 tabular-nums">
+                          <span className="font-mono font-semibold text-ink-muted tabular-nums">
                             {idx + 1}.
                           </span>
-                          <span className="font-mono text-accent-700">{s.id}</span>
-                          <span className="font-medium text-slate-800">{s.op}</span>
-                          <span className="font-mono text-slate-500">
+                          <span className="font-mono text-brand">{s.id}</span>
+                          <span className="font-medium text-ink-primary">{s.op}</span>
+                          <span className="font-mono text-ink-secondary">
                             {s.op === "trim"
                               ? s.column
                               : s.op === "map_exact"
@@ -1189,7 +1336,7 @@ function DatasetWorkspaceInner() {
                               updateSteps(copy);
                             }}
                             aria-label="Move step up"
-                            className="rounded p-1 hover:bg-slate-100 disabled:opacity-30"
+                            className="rounded p-1 text-ink-muted hover:bg-elevated hover:text-ink-primary disabled:opacity-30"
                           >
                             <ArrowUp className="h-3.5 w-3.5" />
                           </button>
@@ -1203,7 +1350,7 @@ function DatasetWorkspaceInner() {
                               updateSteps(copy);
                             }}
                             aria-label="Move step down"
-                            className="rounded p-1 hover:bg-slate-100 disabled:opacity-30"
+                            className="rounded p-1 text-ink-muted hover:bg-elevated hover:text-ink-primary disabled:opacity-30"
                           >
                             <ArrowDown className="h-3.5 w-3.5" />
                           </button>
@@ -1211,7 +1358,7 @@ function DatasetWorkspaceInner() {
                             type="button"
                             onClick={() => updateSteps(steps.filter((_, i) => i !== idx))}
                             aria-label="Remove step"
-                            className="rounded p-1 text-slate-500 hover:bg-rose-50 hover:text-rose-600"
+                            className="rounded p-1 text-ink-muted hover:bg-rose-500/10 hover:text-rose-400"
                           >
                             <Trash2 className="h-3.5 w-3.5" />
                           </button>
@@ -1220,29 +1367,34 @@ function DatasetWorkspaceInner() {
                     ))}
                   </ol>
                 )}
-              </div>
+              </Panel>
 
               {previewDetail && (
-                <div className="space-y-4 rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
-                  <div className="flex flex-wrap items-start justify-between gap-4 border-b border-slate-100 pb-4">
-                    <div className="space-y-1">
+                <Panel className="p-5 space-y-4">
+                  <div className="flex flex-wrap items-start justify-between gap-4 border-b border-line pb-4">
+                    <div className="space-y-1.5">
                       <div className="flex flex-wrap items-center gap-2">
-                        <h3 className="text-base font-semibold text-slate-900">
+                        <h3 className="text-sm font-semibold text-ink-primary">
                           Before / after comparison
                         </h3>
                         <StatusBadge status={previewStale ? "stale" : previewDetail.state} />
                       </div>
-                      <p className="text-sm text-slate-700 tabular-nums">
-                        <strong>{previewDetail.after.rows} records</strong> ·{" "}
-                        <strong>{previewDetail.changes_total} changes</strong> ·{" "}
-                        <strong>{previewDetail.after.issues} issues remaining</strong>{" "}
-                        <span className="text-slate-500">
-                          (from {previewDetail.before.rows} records, score{" "}
+                      <p className="text-xs text-ink-secondary tabular-nums">
+                        <strong className="text-ink-primary">{previewDetail.after.rows} records</strong> ·{" "}
+                        <strong className="text-ink-primary">{previewDetail.changes_total} changes</strong> ·{" "}
+                        <strong className="text-amber-300">
+                          {previewDetail.after.issues} issues remaining
+                        </strong>{" "}
+                        <span className="text-ink-muted">
+                          (from {previewDetail.before.rows} records · score{" "}
                           {formatScore(previewDetail.before.score)} →{" "}
-                          {formatScore(previewDetail.after.score)})
+                          <span className="text-brand font-semibold">
+                            {formatScore(previewDetail.after.score)}
+                          </span>
+                          )
                         </span>
                       </p>
-                      <p className="font-mono text-[11px] text-slate-400">
+                      <p className="font-mono text-[11px] text-ink-muted">
                         Digest: {previewDetail.digest.slice(0, 16)}… · Expires{" "}
                         {formatDateTime(previewDetail.expires_at)}
                       </p>
@@ -1252,9 +1404,9 @@ function DatasetWorkspaceInner() {
                         <button
                           type="button"
                           onClick={() => handleExport(previewDetail.output_version_id!, "csv")}
-                          className="inline-flex items-center gap-1.5 rounded-lg bg-accent-600 px-3.5 py-2 text-xs font-medium text-white hover:bg-accent-700"
+                          className="inline-flex items-center gap-1.5 rounded-md bg-brand px-3.5 py-2 text-xs font-semibold text-brand-ink hover:bg-brand-strong"
                         >
-                          <Download className="h-4 w-4" aria-hidden="true" />
+                          <Download className="h-3.5 w-3.5" aria-hidden="true" />
                           Download cleaned CSV
                         </button>
                       ) : (
@@ -1264,9 +1416,9 @@ function DatasetWorkspaceInner() {
                             Boolean(busy) || previewStale || previewDetail.state !== "ready"
                           }
                           onClick={handleApprovePreview}
-                          className="inline-flex items-center gap-1.5 rounded-lg bg-accent-600 px-4 py-2 text-xs font-medium text-white hover:bg-accent-700 disabled:opacity-50"
+                          className="inline-flex items-center gap-1.5 rounded-md bg-brand px-4 py-2 text-xs font-semibold text-brand-ink hover:bg-brand-strong disabled:opacity-50"
                         >
-                          <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
+                          <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
                           Approve &amp; publish version
                         </button>
                       )}
@@ -1274,8 +1426,8 @@ function DatasetWorkspaceInner() {
                   </div>
 
                   {previewStale && (
-                    <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
-                      Recipe steps were edited after this preview was generated. Click{" "}
+                    <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-300">
+                      Recipe steps changed after this preview was computed. Click{" "}
                       <strong>Generate preview</strong> again before approving.
                     </div>
                   )}
@@ -1284,23 +1436,24 @@ function DatasetWorkspaceInner() {
 
                   {previewDetail.step_summaries.length > 0 && (
                     <div className="space-y-2">
-                      <h4 className="text-xs font-semibold uppercase tracking-wider text-slate-500">
-                        Per-step summary
+                      <h4 className="text-[11px] font-semibold uppercase tracking-wider text-ink-muted">
+                        Per-step telemetry
                       </h4>
-                      <div className="grid gap-2 sm:grid-cols-3 text-xs">
+                      <div className="grid gap-2.5 sm:grid-cols-3 text-xs">
                         {previewDetail.step_summaries.map((ss) => (
                           <div
                             key={ss.step_id}
-                            className="rounded-lg border border-slate-200 bg-slate-50 p-3"
+                            className="rounded-lg border border-line bg-canvas/50 p-3"
                           >
-                            <div className="font-semibold text-slate-900">
-                              {ss.step_id}: {ss.explanation.action_label}
+                            <div className="font-medium text-ink-primary">
+                              <span className="font-mono text-brand mr-1">{ss.step_id}:</span>
+                              {ss.explanation.action_label}
                             </div>
-                            <div className="mt-1 text-slate-600 tabular-nums">
+                            <div className="mt-1 font-mono text-[11px] text-ink-secondary tabular-nums">
                               {ss.rows_in} → {ss.rows_out} rows · {ss.changes_count} change(s)
                             </div>
                             {ss.explanation.example && (
-                              <div className="mt-1 font-mono text-[11px] text-slate-500">
+                              <div className="mt-1 font-mono text-[11px] text-ink-muted">
                                 {ss.explanation.example}
                               </div>
                             )}
@@ -1311,17 +1464,16 @@ function DatasetWorkspaceInner() {
                   )}
 
                   {previewDetail.after.needs_review && (
-                    <div className="rounded-lg border border-amber-200 bg-amber-50 p-4 text-xs text-amber-900 space-y-1">
-                      <div className="font-semibold">
+                    <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-4 text-xs text-amber-200 space-y-1.5">
+                      <div className="font-semibold text-amber-300">
                         Still needs human review ({previewDetail.after.issues} issue
                         {previewDetail.after.issues === 1 ? "" : "s"} remain)
                       </div>
-                      <p>
-                        A successful computation does not mean the dataset is clean. Unresolved
-                        records remain in the output so no missing values or invalid dates are
-                        silently invented:
+                      <p className="text-ink-secondary">
+                        Unresolved records stay in the output so missing amounts or invalid dates
+                        are never silently fabricated:
                       </p>
-                      <ul className="list-disc pl-5 font-mono">
+                      <ul className="list-disc pl-5 font-mono text-[11px] text-ink-primary">
                         {previewDetail.after_issues.map((ai, i) => (
                           <li key={i}>
                             Record #{ai.record}: {ai.code}
@@ -1332,19 +1484,19 @@ function DatasetWorkspaceInner() {
                       </ul>
                     </div>
                   )}
-                </div>
+                </Panel>
               )}
             </div>
           )}
 
           {/* DATAFLOW */}
           {tab === "dataflow" && (
-            <div className="space-y-6">
+            <div className="space-y-5">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
-                  <h2 className="text-base font-semibold text-slate-900">DataFlow visual editor</h2>
-                  <p className="text-xs text-slate-500">
-                    Linear pipeline compiled on the server into an immutable canonical recipe.
+                  <h2 className="text-sm font-semibold text-ink-primary">DataFlow visual editor</h2>
+                  <p className="text-xs text-ink-muted">
+                    Linear pipeline compiled server-side into an immutable canonical recipe.
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
@@ -1352,23 +1504,23 @@ function DatasetWorkspaceInner() {
                     type="text"
                     value={pipelineName}
                     onChange={(e) => setPipelineName(e.target.value)}
-                    className="rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                    className="rounded-md border border-line-strong bg-surface px-2.5 py-1.5 text-xs text-ink-primary focus:border-brand focus:outline-none"
                     placeholder="Pipeline name"
                   />
                   <button
                     type="button"
                     disabled={Boolean(busy)}
                     onClick={handleSaveDataFlowOnly}
-                    className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-800 hover:bg-slate-50 disabled:opacity-50"
+                    className="inline-flex items-center gap-1.5 rounded-md border border-line-strong bg-elevated px-3 py-1.5 text-xs font-medium text-ink-primary hover:border-brand/50 disabled:opacity-50"
                   >
-                    <Save className="h-3.5 w-3.5" aria-hidden="true" />
+                    <Save className="h-3.5 w-3.5 text-ink-secondary" aria-hidden="true" />
                     Save revision
                   </button>
                   <button
                     type="button"
                     disabled={Boolean(busy)}
                     onClick={() => handleGeneratePreview(activeVersion.id, undefined, true)}
-                    className="inline-flex items-center gap-1.5 rounded-md bg-accent-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-accent-700 disabled:opacity-50"
+                    className="inline-flex items-center gap-1.5 rounded-md bg-brand px-3 py-1.5 text-xs font-semibold text-brand-ink hover:bg-brand-strong disabled:opacity-50"
                   >
                     <Play className="h-3.5 w-3.5" aria-hidden="true" />
                     Compile &amp; preview on v{activeVersion.sequence}
@@ -1384,25 +1536,25 @@ function DatasetWorkspaceInner() {
                 initialLayout={layout}
               />
 
-              <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm space-y-4">
-                <h3 className="text-sm font-semibold text-slate-900">
+              <Panel className="p-5 space-y-4">
+                <h3 className="text-xs font-semibold uppercase tracking-wider text-ink-muted">
                   Saved revisions &amp; replay
                 </h3>
                 {allRevisions.length === 0 ? (
-                  <p className="text-xs text-slate-500">
+                  <p className="text-xs text-ink-muted">
                     No saved pipeline revisions yet. Save a revision above or generate a preview.
                   </p>
                 ) : (
                   <>
-                    <div className="flex flex-wrap items-end gap-3 rounded-lg border border-slate-200 bg-slate-50 p-3">
+                    <div className="flex flex-wrap items-end gap-3 rounded-lg border border-line bg-canvas/50 p-3.5">
                       <label className="text-xs">
-                        <span className="block font-medium text-slate-700 mb-1">
+                        <span className="block text-[11px] font-medium text-ink-secondary mb-1">
                           Pinned pipeline revision
                         </span>
                         <select
                           value={replayRevisionId}
                           onChange={(e) => setReplayRevisionId(e.target.value)}
-                          className="rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                          className="rounded-md border border-line-strong bg-surface px-2.5 py-1.5 text-xs text-ink-primary"
                         >
                           {allRevisions.map((r) => (
                             <option key={r.id} value={r.id}>
@@ -1413,13 +1565,13 @@ function DatasetWorkspaceInner() {
                         </select>
                       </label>
                       <label className="text-xs">
-                        <span className="block font-medium text-slate-700 mb-1">
+                        <span className="block text-[11px] font-medium text-ink-secondary mb-1">
                           Target input version
                         </span>
                         <select
                           value={replayVersionId}
                           onChange={(e) => setReplayVersionId(e.target.value)}
-                          className="rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                          className="rounded-md border border-line-strong bg-surface px-2.5 py-1.5 text-xs text-ink-primary"
                         >
                           {dataset.versions.map((v) => (
                             <option key={v.id} value={v.id}>
@@ -1432,22 +1584,22 @@ function DatasetWorkspaceInner() {
                         type="button"
                         disabled={Boolean(busy) || !replayRevisionId || !replayVersionId}
                         onClick={() => handleGeneratePreview(replayVersionId, replayRevisionId)}
-                        className="inline-flex items-center gap-1.5 rounded-md bg-accent-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-accent-700 disabled:opacity-50"
+                        className="inline-flex items-center gap-1.5 rounded-md bg-brand px-3 py-1.5 text-xs font-semibold text-brand-ink hover:bg-brand-strong disabled:opacity-50"
                       >
                         <Play className="h-3.5 w-3.5" aria-hidden="true" />
                         Replay as preview
                       </button>
                     </div>
 
-                    <ul className="divide-y divide-slate-100 text-xs">
+                    <ul className="divide-y divide-line text-xs">
                       {allRevisions.map((r) => (
-                        <li key={r.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
+                        <li key={r.id} className="flex flex-wrap items-center justify-between gap-2 py-2.5">
                           <div>
-                            <span className="font-semibold text-slate-900">{r.pipeline_name}</span>{" "}
-                            <span className="font-mono text-accent-700">r{r.revision}</span>{" "}
-                            <span className="text-slate-500 tabular-nums">
+                            <span className="font-semibold text-ink-primary">{r.pipeline_name}</span>{" "}
+                            <span className="font-mono text-brand">r{r.revision}</span>{" "}
+                            <span className="text-ink-muted tabular-nums">
                               · {r.recipe.steps.length} step(s) · digest{" "}
-                              <code>{r.digest.slice(0, 12)}</code>
+                              <code className="font-mono">{r.digest.slice(0, 12)}</code>
                             </span>
                           </div>
                           <button
@@ -1457,7 +1609,7 @@ function DatasetWorkspaceInner() {
                               updateSteps(r.recipe.steps);
                               if (r.layout?.nodes) setLayout({ nodes: r.layout.nodes });
                             }}
-                            className="rounded border border-slate-200 px-2 py-0.5 text-slate-700 hover:bg-slate-50"
+                            className="rounded-md border border-line-strong bg-elevated px-2.5 py-1 text-[11px] font-medium text-ink-primary hover:border-brand/50"
                           >
                             Load into editor
                           </button>
@@ -1466,112 +1618,116 @@ function DatasetWorkspaceInner() {
                     </ul>
                   </>
                 )}
-              </div>
+              </Panel>
             </div>
           )}
 
           {/* VERSIONS */}
           {tab === "versions" && (
-            <div className="space-y-6">
-              <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white shadow-sm">
-                <table className="min-w-full divide-y divide-slate-200 text-xs">
-                  <thead className="bg-slate-50 text-left font-medium uppercase tracking-wider text-slate-500">
-                    <tr>
-                      <th className="px-4 py-3">Version</th>
-                      <th className="px-4 py-3">Kind</th>
-                      <th className="px-4 py-3">Source</th>
-                      <th className="px-4 py-3 text-right">Rows</th>
-                      <th className="px-4 py-3">Created</th>
-                      <th className="px-4 py-3 text-right">Exports &amp; actions</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {dataset.versions.map((v) => (
-                      <tr key={v.id} className="hover:bg-slate-50/70">
-                        <td className="px-4 py-3 font-mono font-semibold text-slate-900 tabular-nums">
-                          <Link
-                            href={`/version?datasetId=${id}&id=${v.id}`}
-                            className="text-accent-700 hover:underline"
-                          >
-                            v{v.sequence}
-                          </Link>
-                          {v.is_current && (
-                            <span className="ml-1.5 rounded bg-accent-50 px-1.5 py-0.5 text-[10px] font-medium text-accent-800 border border-accent-200">
-                              head
+            <div className="space-y-5">
+              <Panel className="overflow-hidden">
+                <div className="overflow-x-auto">
+                  <table className="min-w-full divide-y divide-line text-xs">
+                    <thead className="bg-sidebar text-left text-[11px] font-medium uppercase tracking-wider text-ink-muted">
+                      <tr>
+                        <th className="px-4 py-3">Version</th>
+                        <th className="px-3 py-3">Kind</th>
+                        <th className="px-3 py-3">Source</th>
+                        <th className="px-3 py-3 text-right">Rows</th>
+                        <th className="px-3 py-3">Created</th>
+                        <th className="px-4 py-3 text-right">Exports &amp; Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-line">
+                      {dataset.versions.map((v) => (
+                        <tr key={v.id} className="hover:bg-elevated/40">
+                          <td className="px-4 py-3 font-mono font-semibold tabular-nums">
+                            <Link
+                              href={`/version?datasetId=${id}&id=${v.id}`}
+                              className="text-brand hover:underline"
+                            >
+                              v{v.sequence}
+                            </Link>
+                            {v.is_current && (
+                              <span className="ml-1.5 rounded border border-brand/35 bg-brand-muted px-1.5 py-0.5 text-[10px] font-medium text-brand">
+                                head
+                              </span>
+                            )}
+                          </td>
+                          <td className="px-3 py-3">
+                            <span className="inline-flex items-center gap-1 capitalize text-ink-secondary">
+                              <GitBranch className="h-3 w-3 text-ink-muted" aria-hidden="true" />
+                              {v.kind}
                             </span>
-                          )}
-                        </td>
-                        <td className="px-4 py-3">
-                          <span className="inline-flex items-center gap-1 capitalize text-slate-700">
-                            <GitBranch className="h-3 w-3 text-slate-400" aria-hidden="true" />
-                            {v.kind}
-                          </span>
-                        </td>
-                        <td className="px-4 py-3 text-slate-600 font-mono">
-                          {v.source_filename || "—"}
-                        </td>
-                        <td className="px-4 py-3 text-right tabular-nums text-slate-800">
-                          {v.row_count}
-                        </td>
-                        <td className="px-4 py-3 text-slate-500">{formatDateTime(v.created_at)}</td>
-                        <td className="px-4 py-3 text-right">
-                          <div className="inline-flex flex-wrap justify-end gap-1.5">
-                            <button
-                              type="button"
-                              onClick={() => handleExport(v.id, "csv", "standard")}
-                              className="rounded border border-slate-200 bg-white px-2 py-1 hover:bg-slate-50"
-                            >
-                              CSV
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => handleExport(v.id, "csv", "spreadsheet_safe")}
-                              className="rounded border border-slate-200 bg-white px-2 py-1 hover:bg-slate-50"
-                              title="Neutralizes formula-like text while keeping negative numbers numeric"
-                            >
-                              Safe CSV
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => handleExport(v.id, "parquet")}
-                              className="rounded border border-slate-200 bg-white px-2 py-1 hover:bg-slate-50"
-                            >
-                              Parquet
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => handleExport(v.id, "report_json")}
-                              className="rounded border border-slate-200 bg-white px-2 py-1 hover:bg-slate-50"
-                            >
-                              Report JSON
-                            </button>
-                            {!v.is_current && (
+                          </td>
+                          <td className="px-3 py-3 text-ink-secondary font-mono">
+                            {v.source_filename || "—"}
+                          </td>
+                          <td className="px-3 py-3 text-right font-mono tabular-nums text-ink-primary">
+                            {v.row_count.toLocaleString()}
+                          </td>
+                          <td className="px-3 py-3 text-ink-muted">{formatDateTime(v.created_at)}</td>
+                          <td className="px-4 py-3 text-right">
+                            <div className="inline-flex flex-wrap justify-end gap-1.5">
                               <button
                                 type="button"
-                                onClick={() => handleRestore(v.id)}
-                                className="inline-flex items-center gap-1 rounded border border-slate-300 bg-slate-50 px-2 py-1 font-medium text-slate-700 hover:bg-slate-100"
+                                onClick={() => handleExport(v.id, "csv", "standard")}
+                                className="rounded border border-line-strong bg-canvas px-2 py-1 text-[11px] text-ink-primary hover:border-brand/50"
                               >
-                                <RotateCcw className="h-3 w-3" aria-hidden="true" />
-                                Restore
+                                CSV
                               </button>
-                            )}
-                          </div>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+                              <button
+                                type="button"
+                                onClick={() => handleExport(v.id, "csv", "spreadsheet_safe")}
+                                className="rounded border border-line-strong bg-canvas px-2 py-1 text-[11px] text-ink-primary hover:border-brand/50"
+                                title="Escapes formula-like text while keeping negative numbers numeric"
+                              >
+                                Safe CSV
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleExport(v.id, "parquet")}
+                                className="rounded border border-line-strong bg-canvas px-2 py-1 text-[11px] text-ink-primary hover:border-brand/50"
+                              >
+                                Parquet
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleExport(v.id, "report_json")}
+                                className="rounded border border-line-strong bg-canvas px-2 py-1 text-[11px] text-ink-primary hover:border-brand/50"
+                              >
+                                Report JSON
+                              </button>
+                              {!v.is_current && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleRestore(v.id)}
+                                  className="inline-flex items-center gap-1 rounded border border-line-strong bg-elevated px-2 py-1 text-[11px] font-medium text-ink-primary hover:border-brand/50"
+                                >
+                                  <RotateCcw className="h-3 w-3" aria-hidden="true" />
+                                  Restore
+                                </button>
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </Panel>
 
               {dataset.versions.length >= 2 && (
-                <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm space-y-3">
+                <Panel className="p-5 space-y-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <h3 className="text-sm font-semibold text-slate-900">Compare versions</h3>
+                    <h3 className="text-xs font-semibold uppercase tracking-wider text-ink-muted">
+                      Compare versions
+                    </h3>
                     <div className="flex items-center gap-2 text-xs">
                       <select
                         value={compareLeft}
                         onChange={(e) => setCompareLeft(e.target.value)}
-                        className="rounded border border-slate-300 px-2 py-1"
+                        className="rounded-md border border-line-strong bg-canvas px-2 py-1 text-ink-primary"
                       >
                         {dataset.versions.map((v) => (
                           <option key={v.id} value={v.id}>
@@ -1579,11 +1735,11 @@ function DatasetWorkspaceInner() {
                           </option>
                         ))}
                       </select>
-                      <span>vs</span>
+                      <span className="text-ink-muted">vs</span>
                       <select
                         value={compareRight}
                         onChange={(e) => setCompareRight(e.target.value)}
-                        className="rounded border border-slate-300 px-2 py-1"
+                        className="rounded-md border border-line-strong bg-canvas px-2 py-1 text-ink-primary"
                       >
                         {dataset.versions.map((v) => (
                           <option key={v.id} value={v.id}>
@@ -1595,69 +1751,72 @@ function DatasetWorkspaceInner() {
                   </div>
                   {compareData && (
                     <div className="text-xs space-y-2">
-                      <p className="text-slate-600 tabular-nums">
+                      <p className="text-ink-secondary tabular-nums">
                         Rows: {compareData.left_rows} → {compareData.right_rows} ·{" "}
                         {compareData.same_source_lineage
                           ? `${compareData.changed_cells_total} changed cell(s), ${compareData.removed_records_total} removed record(s)`
                           : "Independent uploads (schema & aggregate comparison only)"}
                       </p>
                       {!compareData.schema_diff.compatible && (
-                        <p className="text-amber-800">{compareData.schema_diff.message}</p>
+                        <p className="text-amber-300">{compareData.schema_diff.message}</p>
                       )}
                       {compareData.changed_cells.length > 0 && (
-                        <ul className="font-mono text-slate-700 space-y-0.5">
+                        <ul className="font-mono text-[11px] text-ink-primary space-y-1">
                           {compareData.changed_cells.map((cc, i) => (
                             <li key={i}>
-                              #{cc.record} {cc.field}: {formatCellVisible(cc.before)} →{" "}
-                              {formatCellVisible(cc.after)}
+                              #{cc.record} {cc.field}:{" "}
+                              <span className="text-rose-300">{formatCellVisible(cc.before)}</span> →{" "}
+                              <span className="text-emerald-300">{formatCellVisible(cc.after)}</span>
                             </li>
                           ))}
                         </ul>
                       )}
                     </div>
                   )}
-                </div>
+                </Panel>
               )}
             </div>
           )}
 
           {/* RUNS */}
           {tab === "runs" && (
-            <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white shadow-sm">
-              <table className="min-w-full divide-y divide-slate-200 text-xs">
-                <thead className="bg-slate-50 text-left font-medium uppercase tracking-wider text-slate-500">
-                  <tr>
-                    <th className="px-4 py-3">Kind</th>
-                    <th className="px-4 py-3">State</th>
-                    <th className="px-4 py-3">Stage</th>
-                    <th className="px-4 py-3">Error</th>
-                    <th className="px-4 py-3">Created</th>
-                    <th className="px-4 py-3 text-right">Details</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {dataset.recent_runs.map((r) => (
-                    <tr key={r.id}>
-                      <td className="px-4 py-2.5 font-mono font-medium text-slate-900">{r.kind}</td>
-                      <td className="px-4 py-2.5">
-                        <StatusBadge status={r.state} />
-                      </td>
-                      <td className="px-4 py-2.5 font-mono text-slate-600">{r.stage}</td>
-                      <td className="px-4 py-2.5 font-mono text-rose-700">{r.error_code || "—"}</td>
-                      <td className="px-4 py-2.5 text-slate-500">{formatDateTime(r.created_at)}</td>
-                      <td className="px-4 py-2.5 text-right">
-                        <Link
-                          href={`/run?id=${r.id}`}
-                          className="text-accent-700 font-medium hover:underline"
-                        >
-                          Inspect
-                        </Link>
-                      </td>
+            <Panel className="overflow-hidden">
+              <div className="overflow-x-auto">
+                <table className="min-w-full divide-y divide-line text-xs">
+                  <thead className="bg-sidebar text-left text-[11px] font-medium uppercase tracking-wider text-ink-muted">
+                    <tr>
+                      <th className="px-4 py-3">Kind</th>
+                      <th className="px-3 py-3">State</th>
+                      <th className="px-3 py-3">Stage</th>
+                      <th className="px-3 py-3">Error</th>
+                      <th className="px-3 py-3">Created</th>
+                      <th className="px-4 py-3 text-right">Details</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+                  </thead>
+                  <tbody className="divide-y divide-line">
+                    {dataset.recent_runs.map((r) => (
+                      <tr key={r.id} className="hover:bg-elevated/40">
+                        <td className="px-4 py-2.5 font-mono font-medium text-ink-primary">{r.kind}</td>
+                        <td className="px-3 py-2.5">
+                          <StatusBadge status={r.state} />
+                        </td>
+                        <td className="px-3 py-2.5 font-mono text-ink-secondary">{r.stage}</td>
+                        <td className="px-3 py-2.5 font-mono text-rose-400">{r.error_code || "—"}</td>
+                        <td className="px-3 py-2.5 text-ink-muted">{formatDateTime(r.created_at)}</td>
+                        <td className="px-4 py-2.5 text-right">
+                          <Link
+                            href={`/run?id=${r.id}`}
+                            className="text-brand font-medium hover:underline"
+                          >
+                            Inspect
+                          </Link>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </Panel>
           )}
         </>
       )}
@@ -1667,7 +1826,7 @@ function DatasetWorkspaceInner() {
 
 export default function DatasetWorkspacePage() {
   return (
-    <Suspense fallback={<div className="p-8 text-sm text-slate-500">Loading dataset workspace...</div>}>
+    <Suspense fallback={<div className="p-8 text-xs text-ink-muted">Loading dataset workspace...</div>}>
       <DatasetWorkspaceInner />
     </Suspense>
   );

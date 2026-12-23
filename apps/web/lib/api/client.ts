@@ -75,6 +75,45 @@ export const api = {
       body: fd,
     });
   },
+  uploadCsvWithProgress: (
+    datasetId: string,
+    file: File,
+    onProgress?: (pct: number) => void
+  ): Promise<{ run_id: string; state: string }> =>
+    new Promise((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open("POST", `/api/v1/datasets/${datasetId}/uploads`, true);
+      xhr.withCredentials = true;
+      xhr.upload.onprogress = (ev) => {
+        if (ev.lengthComputable && onProgress) {
+          onProgress(Math.min(100, Math.round((ev.loaded / ev.total) * 100)));
+        }
+      };
+      xhr.onload = () => {
+        try {
+          const parsed = JSON.parse(xhr.responseText || "{}");
+          if (xhr.status >= 200 && xhr.status < 300) {
+            onProgress?.(100);
+            resolve(parsed);
+          } else {
+            reject(
+              new ApiError(
+                xhr.status,
+                parsed.code || "HTTP_ERROR",
+                parsed.message || xhr.statusText || `HTTP ${xhr.status}`,
+                parsed.detail
+              )
+            );
+          }
+        } catch {
+          reject(new ApiError(xhr.status, "HTTP_ERROR", xhr.statusText || `HTTP ${xhr.status}`));
+        }
+      };
+      xhr.onerror = () => reject(new ApiError(0, "NETWORK_ERROR", "Network error while uploading CSV."));
+      const fd = new FormData();
+      fd.append("file", file);
+      xhr.send(fd);
+    }),
   ingestSample: (datasetId: string, sample: "orders" | "orders_feb" | "orders_drift") =>
     request<{ run_id: string; state: string }>(`/api/v1/datasets/${datasetId}/samples/${sample}`, {
       method: "POST",

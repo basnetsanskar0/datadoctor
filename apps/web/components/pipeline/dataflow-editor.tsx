@@ -15,6 +15,7 @@ import {
 import "@xyflow/react/dist/style.css";
 import { ArrowDown, ArrowUp, Plus, Trash2 } from "lucide-react";
 import type { RecipeStep } from "@/lib/api/types";
+import { useTheme } from "@/components/theme-provider";
 
 interface DataFlowEditorProps {
   columns: string[];
@@ -78,6 +79,7 @@ export function DataFlowEditor({
   onLayoutChange,
   initialLayout,
 }: DataFlowEditorProps) {
+  const { theme } = useTheme();
   const [positions, setPositions] = useState<Record<string, { x: number; y: number }>>(
     initialLayout?.nodes || {}
   );
@@ -92,23 +94,25 @@ export function DataFlowEditor({
     }
   }, [columns, newCol]);
 
+  const dark = theme === "dark";
+
   const computedNodes: Node[] = useMemo(() => {
     const baseStyle = {
-      borderRadius: 10,
+      borderRadius: 8,
       fontSize: 12,
-      padding: "8px 12px",
-      width: 170,
+      padding: "9px 12px",
+      width: 176,
       textAlign: "center" as const,
-      border: "1px solid #cbd5e1",
-      background: "#ffffff",
-      color: "#0f172a",
+      border: dark ? "1px solid rgba(255,255,255,0.12)" : "1px solid #cbd5e1",
+      background: dark ? "#12161f" : "#ffffff",
+      color: dark ? "#f1f3f5" : "#0f172a",
     };
     const boundaryStyle = {
       ...baseStyle,
-      width: 145,
-      background: "#f1f5f9",
-      border: "1px dashed #94a3b8",
-      color: "#334155",
+      width: 148,
+      background: dark ? "#161b26" : "#f1f5f9",
+      border: dark ? "1px dashed rgba(255,255,255,0.2)" : "1px dashed #94a3b8",
+      color: dark ? "#9ba4b2" : "#334155",
       fontWeight: 600,
     };
     return [
@@ -133,10 +137,13 @@ export function DataFlowEditor({
         data: {
           label: (
             <div>
-              <div className="text-[10px] font-mono uppercase tracking-wider text-accent-700">
+              <div
+                className="text-[10px] font-mono uppercase tracking-wider"
+                style={{ color: dark ? "#2dd4bf" : "#0f766e" }}
+              >
                 {s.id} · {s.op}
               </div>
-              <div className="mt-0.5 font-medium text-slate-900">{stepLabel(s)}</div>
+              <div className="mt-0.5 font-medium">{stepLabel(s)}</div>
             </div>
           ),
         },
@@ -145,8 +152,8 @@ export function DataFlowEditor({
         targetPosition: Position.Left,
         style: {
           ...baseStyle,
-          border: "1.5px solid #0d9488",
-          background: "#f0fdfa",
+          border: dark ? "1px solid rgba(45,212,191,0.55)" : "1.5px solid #0d9488",
+          background: dark ? "rgba(45,212,191,0.08)" : "#f0fdfa",
         },
       })),
       {
@@ -165,27 +172,28 @@ export function DataFlowEditor({
         targetPosition: Position.Left,
         style: {
           ...boundaryStyle,
-          background: "#ecfdf5",
-          border: "1px dashed #10b981",
-          color: "#065f46",
+          background: dark ? "rgba(16,185,129,0.1)" : "#ecfdf5",
+          border: dark ? "1px dashed rgba(52,211,153,0.45)" : "1px dashed #10b981",
+          color: dark ? "#34d399" : "#065f46",
         },
       },
     ];
-  }, [steps, positions]);
+  }, [steps, positions, dark]);
 
   const edges: Edge[] = useMemo(() => {
+    const stroke = dark ? "#4b5563" : "#64748b";
     const out: Edge[] = [];
     for (let i = 0; i < computedNodes.length - 1; i++) {
       out.push({
         id: `e-${computedNodes[i].id}-${computedNodes[i + 1].id}`,
         source: computedNodes[i].id,
         target: computedNodes[i + 1].id,
-        markerEnd: { type: MarkerType.ArrowClosed, color: "#64748b" },
-        style: { stroke: "#64748b", strokeWidth: 1.5 },
+        markerEnd: { type: MarkerType.ArrowClosed, color: stroke },
+        style: { stroke, strokeWidth: 1.5 },
       });
     }
     return out;
-  }, [computedNodes]);
+  }, [computedNodes, dark]);
 
   const [rfNodes, setRfNodes] = useState<Node[]>(computedNodes);
   useEffect(() => {
@@ -246,7 +254,7 @@ export function DataFlowEditor({
 
   return (
     <div className="space-y-4">
-      <div className="h-64 w-full overflow-hidden rounded-xl border border-slate-200 bg-white">
+      <div className="h-64 w-full overflow-hidden rounded-xl border border-line bg-canvas">
         <ReactFlow
           nodes={rfNodes}
           edges={edges}
@@ -256,28 +264,29 @@ export function DataFlowEditor({
           nodesConnectable={false}
           proOptions={{ hideAttribution: true }}
         >
-          <Background gap={18} size={1} color="#e2e8f0" />
+          <Background gap={18} size={1} color={dark ? "rgba(255,255,255,0.08)" : "#cbd5e1"} />
           <Controls showInteractive={false} />
         </ReactFlow>
       </div>
-      <p className="text-xs text-slate-500">
-        Dragging nodes only updates visual coordinates. The server compiles a single linear path from{" "}
-        <strong>Source</strong> to <strong>Human review</strong>; moving a node never changes the
-        canonical recipe digest.
+      <p className="text-[11px] text-ink-muted">
+        Dragging nodes updates visual layout coordinates only. The server compiles a single linear
+        path from <strong className="text-ink-secondary">Source</strong> to{" "}
+        <strong className="text-ink-secondary">Human review</strong>; visual position never alters
+        the canonical recipe digest.
       </p>
 
-      <div className="rounded-xl border border-slate-200 bg-white p-4 space-y-4">
-        <h3 className="text-sm font-semibold text-slate-900">
+      <div className="rounded-xl border border-line bg-surface p-4 space-y-4">
+        <h3 className="text-xs font-semibold uppercase tracking-wider text-ink-muted">
           Accessible ordered step list (synced with canvas)
         </h3>
 
-        <div className="flex flex-wrap items-end gap-2 rounded-lg border border-slate-200 bg-slate-50 p-3">
+        <div className="flex flex-wrap items-end gap-2.5 rounded-lg border border-line bg-canvas/60 p-3">
           <label className="text-xs">
-            <span className="block font-medium text-slate-700 mb-1">Operation</span>
+            <span className="block text-[11px] font-medium text-ink-secondary mb-1">Operation</span>
             <select
               value={newOp}
               onChange={(e) => setNewOp(e.target.value as "trim" | "map_exact" | "dedupe_exact")}
-              className="rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-sm"
+              className="rounded-md border border-line-strong bg-surface px-2.5 py-1.5 text-xs text-ink-primary focus:border-brand focus:outline-none"
             >
               <option value="trim">Trim whitespace</option>
               <option value="map_exact">Map exact value</option>
@@ -286,11 +295,11 @@ export function DataFlowEditor({
           </label>
           {newOp !== "dedupe_exact" && (
             <label className="text-xs">
-              <span className="block font-medium text-slate-700 mb-1">Column</span>
+              <span className="block text-[11px] font-medium text-ink-secondary mb-1">Column</span>
               <select
                 value={newCol}
                 onChange={(e) => setNewCol(e.target.value)}
-                className="rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-sm"
+                className="rounded-md border border-line-strong bg-surface px-2.5 py-1.5 font-mono text-xs text-ink-primary focus:border-brand focus:outline-none"
               >
                 {columns.map((c) => (
                   <option key={c} value={c}>
@@ -303,21 +312,25 @@ export function DataFlowEditor({
           {newOp === "map_exact" && (
             <>
               <label className="text-xs">
-                <span className="block font-medium text-slate-700 mb-1">Exact value</span>
+                <span className="block text-[11px] font-medium text-ink-secondary mb-1">
+                  Exact value
+                </span>
                 <input
                   type="text"
                   value={mapFrom}
                   onChange={(e) => setMapFrom(e.target.value)}
-                  className="w-32 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-sm font-mono"
+                  className="w-32 rounded-md border border-line-strong bg-surface px-2.5 py-1.5 text-xs font-mono text-ink-primary focus:border-brand focus:outline-none"
                 />
               </label>
               <label className="text-xs">
-                <span className="block font-medium text-slate-700 mb-1">Replace with</span>
+                <span className="block text-[11px] font-medium text-ink-secondary mb-1">
+                  Replace with
+                </span>
                 <input
                   type="text"
                   value={mapTo}
                   onChange={(e) => setMapTo(e.target.value)}
-                  className="w-32 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-sm font-mono"
+                  className="w-32 rounded-md border border-line-strong bg-surface px-2.5 py-1.5 text-xs font-mono text-ink-primary focus:border-brand focus:outline-none"
                 />
               </label>
             </>
@@ -325,28 +338,28 @@ export function DataFlowEditor({
           <button
             type="button"
             onClick={addStep}
-            className="inline-flex items-center gap-1.5 rounded-md bg-accent-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-accent-700"
+            className="inline-flex items-center gap-1.5 rounded-md bg-brand px-3 py-1.5 text-xs font-semibold text-brand-ink transition-colors hover:bg-brand-strong"
           >
-            <Plus className="h-4 w-4" aria-hidden="true" />
+            <Plus className="h-3.5 w-3.5" aria-hidden="true" />
             Add step
           </button>
         </div>
 
         {steps.length === 0 ? (
-          <p className="text-xs text-slate-500">
-            No transform steps yet. Add a step above or accept a suggestion from the Issues tab.
+          <p className="text-xs text-ink-muted">
+            No transform steps yet. Add a step above or accept a suggestion from Issue Reports.
           </p>
         ) : (
-          <ol className="divide-y divide-slate-100 rounded-lg border border-slate-200">
+          <ol className="divide-y divide-line rounded-lg border border-line bg-canvas/40">
             {steps.map((s, idx) => (
-              <li key={s.id} className="flex items-center justify-between gap-3 px-3 py-2.5 text-sm">
+              <li key={s.id} className="flex items-center justify-between gap-3 px-3 py-2.5 text-xs">
                 <div className="flex items-center gap-3">
-                  <span className="flex h-6 w-6 items-center justify-center rounded-full bg-slate-100 font-mono text-xs font-semibold text-slate-700 tabular-nums">
+                  <span className="flex h-5 w-5 items-center justify-center rounded bg-elevated font-mono text-[11px] font-semibold text-ink-secondary tabular-nums">
                     {idx + 1}
                   </span>
                   <div>
-                    <span className="font-mono text-xs text-accent-700 mr-2">{s.id}</span>
-                    <span className="font-medium text-slate-900">{stepLabel(s)}</span>
+                    <span className="font-mono text-brand mr-2">{s.id}</span>
+                    <span className="font-medium text-ink-primary">{stepLabel(s)}</span>
                   </div>
                 </div>
                 <div className="flex items-center gap-1">
@@ -355,26 +368,26 @@ export function DataFlowEditor({
                     onClick={() => moveStep(idx, -1)}
                     disabled={idx === 0}
                     aria-label={`Move ${s.id} up`}
-                    className="rounded p-1 text-slate-500 hover:bg-slate-100 disabled:opacity-30"
+                    className="rounded p-1 text-ink-muted hover:bg-elevated hover:text-ink-primary disabled:opacity-30"
                   >
-                    <ArrowUp className="h-4 w-4" aria-hidden="true" />
+                    <ArrowUp className="h-3.5 w-3.5" aria-hidden="true" />
                   </button>
                   <button
                     type="button"
                     onClick={() => moveStep(idx, 1)}
                     disabled={idx === steps.length - 1}
                     aria-label={`Move ${s.id} down`}
-                    className="rounded p-1 text-slate-500 hover:bg-slate-100 disabled:opacity-30"
+                    className="rounded p-1 text-ink-muted hover:bg-elevated hover:text-ink-primary disabled:opacity-30"
                   >
-                    <ArrowDown className="h-4 w-4" aria-hidden="true" />
+                    <ArrowDown className="h-3.5 w-3.5" aria-hidden="true" />
                   </button>
                   <button
                     type="button"
                     onClick={() => removeStep(idx)}
                     aria-label={`Remove ${s.id}`}
-                    className="rounded p-1 text-slate-500 hover:bg-rose-50 hover:text-rose-600"
+                    className="rounded p-1 text-ink-muted hover:bg-rose-500/10 hover:text-rose-400"
                   >
-                    <Trash2 className="h-4 w-4" aria-hidden="true" />
+                    <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                   </button>
                 </div>
               </li>
